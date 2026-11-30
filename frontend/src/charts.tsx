@@ -4,10 +4,10 @@ import type { HistoryPoint, Offer } from './types';
 import { formatTick, money, number, timestamp } from './data';
 import { Empty, Panel, Select } from './ui';
 
-const palette = ['#1d4ed8', '#047857', '#6941c6', '#b54708', '#0e7490', '#be185d'];
-const axis = { fill: '#65748c', fontSize: 11 };
-const grid = <CartesianGrid vertical={false} stroke="#eaf0f6" />;
-const tool = { borderRadius: 10, borderColor: '#e3e9f2', fontSize: 12 };
+const palette = ['#2d6bff', '#1a4fd8', '#163a8a', '#4c86ff', '#0e2f73', '#7aa2ff'];
+const axis = { fill: '#808080', fontSize: 11 };
+const grid = <CartesianGrid vertical={false} stroke="#ededed" />;
+const tool = { borderRadius: 12, borderColor: '#e6e6e6', fontSize: 12 };
 const countFormat = (value: unknown) => typeof value === 'number' ? number(value) : '—';
 const priceFormat = (value: unknown) => typeof value === 'number' ? money(value) : '—';
 const timeFormat = (value: unknown) => typeof value === 'number' ? formatTick(value) : '';
@@ -42,9 +42,9 @@ export function DashboardCharts({ offers, history }: { offers: Offer[]; history:
     name: bucket.name, count: discounted.filter(offer => offer.discount! >= bucket.min && offer.discount! < bucket.max).length,
   }));
   const availability = [
-    { name: 'В наличии', count: new Set(offers.filter(offer => offer.availability === true).map(offer => offer.product_id)).size, color: '#17a47c' },
-    { name: 'Нет в наличии', color: '#eaab69', count: 0 },
-    { name: 'Неизвестно', color: '#a9b8d0', count: 0 },
+    { name: 'В наличии', count: new Set(offers.filter(offer => offer.availability === true).map(offer => offer.product_id)).size, color: '#2d6bff' },
+    { name: 'Нет в наличии', color: '#1a4fd8', count: 0 },
+    { name: 'Неизвестно', color: '#c5d6ff', count: 0 },
   ];
   const states = new Map<number, Array<boolean | null>>();
   for (const offer of offers) {
@@ -58,23 +58,23 @@ export function DashboardCharts({ offers, history }: { offers: Offer[]; history:
   return <div className="charts-grid">
     <Panel title="Динамика средней цены" description="Последние наблюдения по предложениям за каждый день">
       {!trend.length ? <Empty title="История цен пока пуста" /> : <div className="chart" role="img" aria-label="Динамика средней цены"><ResponsiveContainer width="100%" height={205}><AreaChart data={trend} margin={{ top: 10, right: 16, left: 6 }}>
-        <defs><linearGradient id="trend-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#1d4ed8" stopOpacity={0.22} /><stop offset="100%" stopColor="#1d4ed8" stopOpacity={0.02} /></linearGradient></defs>
-        {grid}<XAxis dataKey="day" tickFormatter={tickDay} tick={axis} axisLine={false} tickLine={false} /><YAxis tickFormatter={tickMoney} tick={axis} axisLine={false} tickLine={false} width={60} domain={['auto', 'auto']} /><Tooltip formatter={priceFormat} labelFormatter={value => tickDay(String(value))} contentStyle={tool} /><Area dataKey="price" name="Средняя цена" type="linear" fill="url(#trend-fill)" stroke="#1d4ed8" strokeWidth={2.5} dot={{ r: 4 }} isAnimationActive={false} />
+        <defs><linearGradient id="trend-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#2d6bff" stopOpacity={0.28} /><stop offset="100%" stopColor="#2d6bff" stopOpacity={0.02} /></linearGradient></defs>
+        {grid}<XAxis dataKey="day" tickFormatter={tickDay} tick={axis} axisLine={false} tickLine={false} /><YAxis tickFormatter={tickMoney} tick={axis} axisLine={false} tickLine={false} width={60} domain={['auto', 'auto']} /><Tooltip formatter={priceFormat} labelFormatter={value => tickDay(String(value))} contentStyle={tool} /><Area dataKey="price" name="Средняя цена" type="linear" fill="url(#trend-fill)" stroke="#2d6bff" strokeWidth={2.5} dot={{ r: 4 }} isAnimationActive={false} />
       </AreaChart></ResponsiveContainer></div>}
     </Panel>
     <Panel title="Цены по магазинам" description="Средние цены по доступным предложениям каждого магазина">
       {!byStore.length ? <Empty title="Нет предложений конкурентов" /> : <div className="chart" role="img" aria-label="Средняя цена по магазинам"><ResponsiveContainer width="100%" height={205}><BarChart data={byStore} layout="vertical" margin={{ right: 20 }}>
-        <CartesianGrid horizontal={false} stroke="#eaf0f6" /><XAxis type="number" tickFormatter={tickMoney} tick={axis} axisLine={false} tickLine={false} /><YAxis type="category" dataKey="store" tick={axis} axisLine={false} tickLine={false} width={100} /><Tooltip formatter={priceFormat} contentStyle={tool} /><Bar name="Средняя цена" dataKey="price" fill="#1d4ed8" radius={[0, 6, 6, 0]} maxBarSize={18} isAnimationActive={false} />
+        <CartesianGrid horizontal={false} stroke="#eaf0f6" /><XAxis type="number" tickFormatter={tickMoney} tick={axis} axisLine={false} tickLine={false} /><YAxis type="category" dataKey="store" tick={axis} axisLine={false} tickLine={false} width={100} /><Tooltip formatter={priceFormat} contentStyle={tool} /><Bar name="Средняя цена" dataKey="price" fill="#2d6bff" radius={[0, 8, 8, 0]} maxBarSize={16} isAnimationActive={false} />
       </BarChart></ResponsiveContainer></div>}
     </Panel>
     <Panel title="Распределение скидок" description="Количество предложений по размеру скидки">
       {!discounted.length ? <Empty title="Нет предложений со скидкой" /> : <div className="chart" role="img" aria-label="Распределение скидок"><ResponsiveContainer width="100%" height={185}><BarChart data={buckets} margin={{ top: 8, right: 16 }}>
-        {grid}<XAxis dataKey="name" tick={axis} axisLine={false} tickLine={false} /><YAxis tick={axis} width={35} allowDecimals={false} axisLine={false} tickLine={false} /><Tooltip formatter={countFormat} contentStyle={tool} /><Bar dataKey="count" name="Предложения" fill="#047857" radius={[6, 6, 0, 0]} maxBarSize={36} isAnimationActive={false} />
+        {grid}<XAxis dataKey="name" tick={axis} axisLine={false} tickLine={false} /><YAxis tick={axis} width={35} allowDecimals={false} axisLine={false} tickLine={false} /><Tooltip formatter={countFormat} contentStyle={tool} /><Bar dataKey="count" name="Предложения" fill="#1a4fd8" radius={[8, 8, 0, 0]} maxBarSize={32} isAnimationActive={false} />
       </BarChart></ResponsiveContainer></div>}
     </Panel>
     <Panel title="Наличие товаров" description="По товарам с опубликованными предложениями">
       {!offers.length ? <Empty title="Нет сведений о наличии" /> : <div className="chart" role="img" aria-label="Количество товаров по наличию"><ResponsiveContainer width="100%" height={185}><BarChart data={availability} margin={{ top: 8, right: 16 }}>
-        {grid}<XAxis dataKey="name" tick={axis} axisLine={false} tickLine={false} /><YAxis tick={axis} width={35} allowDecimals={false} axisLine={false} tickLine={false} /><Tooltip formatter={countFormat} contentStyle={tool} /><Bar dataKey="count" name="Товары" radius={[4, 4, 0, 0]} maxBarSize={42} isAnimationActive={false}>{availability.map(item => <Cell key={item.name} fill={item.color} />)}</Bar>
+        {grid}<XAxis dataKey="name" tick={axis} axisLine={false} tickLine={false} /><YAxis tick={axis} width={35} allowDecimals={false} axisLine={false} tickLine={false} /><Tooltip formatter={countFormat} contentStyle={tool} /><Bar dataKey="count" name="Товары" radius={[8, 8, 0, 0]} maxBarSize={32} isAnimationActive={false}>{availability.map(item => <Cell key={item.name} fill={item.color} />)}</Bar>
       </BarChart></ResponsiveContainer></div>}
     </Panel>
   </div>;

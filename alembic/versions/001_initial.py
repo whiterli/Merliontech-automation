@@ -18,6 +18,9 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    # Повторный upgrade поверх уже созданных таблиц не пересоздаёт их.
+    if sa.inspect(op.get_bind()).has_table("products"):
+        return
     op.create_table(
         "products",
         sa.Column("id", sa.Integer(), primary_key=True),

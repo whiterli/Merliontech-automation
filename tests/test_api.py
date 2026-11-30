@@ -1,4 +1,4 @@
-from app.services.seed import load_citilink_payloads, seed_citilink
+from app.services.seed import load_citilink_payloads, seed_citilink, seed_competitors
 from app.database import SessionLocal
 from app.models import CompetitorOffer, PriceHistory, Product
 
@@ -39,6 +39,29 @@ def test_seed_writes_products_offers_and_history(client):
     body = response.json()
     assert body["total"] == 14
     assert len(body["items"]) == 14
+
+
+def test_competitor_offers_join_the_same_products(client):
+    db = SessionLocal()
+    try:
+        seed_citilink(db)
+        created = seed_competitors(db)
+        db.commit()
+        assert created == 14 * 6
+        assert db.query(Product).count() == 14
+        assert db.query(CompetitorOffer).count() == 14 * 7
+    finally:
+        db.close()
+
+    offers = client.get("/api/products/1/offers")
+    assert offers.status_code == 200
+    names = {item["store"]["name"] for item in offers.json()}
+    assert names == {"Ситилинк", "Wildberries", "Ozon", "DNS", "Яндекс Маркет", "М.Видео", "ОнлайнТрейд"}
+    db = SessionLocal()
+    try:
+        assert seed_competitors(db) == 0
+    finally:
+        db.close()
 
 
 def test_invalid_price_is_not_stored(client):

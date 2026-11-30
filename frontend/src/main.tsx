@@ -64,7 +64,7 @@ function App() {
         <form className="input-shell global-search" role="search" onSubmit={event => {
           event.preventDefault();
           window.location.hash = '#/catalog?' + new URLSearchParams({ q: search.trim() });
-        }}><Search size={17} /><input type="search" aria-label="Найти товар" placeholder="Найти товар…" value={search} onChange={event => setSearch(event.target.value)} /></form>
+        }}><Search size={17} /><input type="search" aria-label="Найти товар" placeholder="Найти товар" value={search} onChange={event => setSearch(event.target.value)} /><button className="search-go" type="submit">Найти</button></form>
         <div className="top-actions"><Updated value={latest} /><button aria-label="Обновить данные" className="button secondary refresh" onClick={retry} disabled={result.status === 'loading'}><RefreshCw size={16} className={result.status === 'loading' ? 'spin' : ''} /><span>Обновить</span></button></div>
       </header>
       <main id="content" tabIndex={-1}>

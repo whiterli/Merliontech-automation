@@ -9,6 +9,9 @@ class StoreOut(BaseModel):
     id: int
     name: str
     website: str | None = None
+    logo_url: str | None = None
+    is_active: bool = True
+    is_own: bool = False
 
 
 class ProductOut(BaseModel):
@@ -17,8 +20,12 @@ class ProductOut(BaseModel):
     brand: str | None = None
     model: str | None = None
     article: str | None = None
+    category_id: int | None = None
     category: str | None = None
+    description: str | None = None
+    image_url: str | None = None
     specifications: dict = Field(default_factory=dict)
+    is_demo: bool = False
     offers_count: int = 0
     min_price: float | None = None
     max_discount: float | None = None
@@ -29,6 +36,7 @@ class ProductListOut(BaseModel):
     total: int
     limit: int
     offset: int
+    prices_are_demonstrative: bool = False
 
 
 class OfferOut(BaseModel):
@@ -40,7 +48,12 @@ class OfferOut(BaseModel):
     old_price: float | None = None
     discount: float | None = None
     availability: bool | None = None
+    availability_status: str | None = None
+    stock_quantity: int | None = None
     promotion: str | None = None
+    promotion_description: str | None = None
+    product_url: str | None = None
+    is_demo: bool = False
     updated_at: datetime
 
 
@@ -70,6 +83,11 @@ class OfferIn(BaseModel):
     promotion: str | None = None
     specifications: dict | None = None
     category: str | None = None
+    description: str | None = None
+    image_url: str | None = None
+    product_url: str | None = None
+    stock_quantity: int | None = None
+    promotion_description: str | None = None
 
 
 class OfferWriteOut(BaseModel):
@@ -117,3 +135,96 @@ class DashboardOut(BaseModel):
     offers: list[OfferOut]
     history: list[HistoryPointOut]
     analytics: AnalyticsOut
+
+
+class ProductMatchOut(BaseModel):
+    id: int
+    product_id: int
+    competitor_product_id: int
+    store_name: str
+    match_score: float
+    match_method: str
+    match_status: str
+    created_at: datetime
+    verified_at: datetime | None = None
+
+
+class ProductPriceAnalyticsOut(BaseModel):
+    product_id: int
+    min_competitor_price: float | None = None
+    max_competitor_price: float | None = None
+    citilink_price: float | None = None
+    price_gap: float | None = None
+    deviation_percent: float | None = None
+    best_store: str | None = None
+    best_price: float | None = None
+    in_stock_offers: int = 0
+    out_of_stock_offers: int = 0
+    unknown_availability_offers: int = 0
+    period_days: int = 30
+    period_price_change: float | None = None
+    prices_are_demonstrative: bool = False
+
+
+class DiscountRowOut(BaseModel):
+    product_id: int
+    product_name: str
+    store: str
+    discount_percent: float
+    is_demo: bool = False
+
+
+class PromotionRowOut(BaseModel):
+    store: str
+    promotions: int
+
+
+class AvailabilitySummaryOut(BaseModel):
+    offers: dict[str, int]
+    products: dict[str, int]
+
+
+class CollectedOfferOut(BaseModel):
+    query_article: str | None = None
+    product_name: str
+    article: str
+    price: float
+    url: str | None = None
+    offer_id: int
+    product_id: int
+    created_offer: bool
+    match_status: str
+
+
+class SourceRunOut(BaseModel):
+    key: str
+    store: str
+    status: str
+    products_requested: int = 0
+    products_found: int = 0
+    offers_saved: int = 0
+    offers_updated: int = 0
+    not_found: list[str] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+    limitation: str | None = None
+    log_id: int | None = None
+    offers: list[CollectedOfferOut] = Field(default_factory=list)
+
+
+class CollectionRunOut(BaseModel):
+    sources: list[SourceRunOut]
+
+
+class CollectionLogOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    store_id: int
+    started_at: datetime
+    finished_at: datetime | None = None
+    status: str
+    products_found: int
+    products_updated: int
+    errors_count: int
+    error_message: str | None = None
+    is_demo: bool = False

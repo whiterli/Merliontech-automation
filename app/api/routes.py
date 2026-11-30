@@ -3,28 +3,55 @@ from collections import defaultdict
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_db
-from app.models import CompetitorOffer, MatchReview, Product, Store
+from app.models import (
+    CollectionLog,
+    CompetitorOffer,
+    CompetitorProduct,
+    MatchReview,
+    Product,
+    ProductMatch,
+    Store,
+    availability_from_status,
+)
 from app.schemas import (
     AnalyticsOut,
+    AvailabilitySummaryOut,
+    CollectionLogOut,
+    CollectionRunOut,
     DashboardOut,
+    DiscountRowOut,
     HistoryPointOut,
     MatchingOut,
     OfferIn,
     OfferOut,
     OfferWriteOut,
     ProductListOut,
+    ProductMatchOut,
     ProductOut,
+    ProductPriceAnalyticsOut,
+    PromotionRowOut,
     ReviewOut,
     StoreOut,
 )
+from app.services.collection import collect_prices
+from app.services.analytics import (
+    availability_summary,
+    largest_discounts,
+    product_price_analytics,
+    promotions_by_store,
+)
+from app.services.crud import prices_are_demonstrative
 from app.services.normalization import DataValidationError, normalize_store_key, normalize_text
 from app.services.offers import (
+    confirm_match,
     match_all,
     product_history,
     product_offers,
+    reject_match,
     resolve_product,
     upsert_offer,
 )
@@ -54,8 +81,12 @@ def _product_out(product: Product, offers: list[CompetitorOffer] | None = None) 
         brand=product.brand,
         model=product.model,
         article=product.article,
+        category_id=product.category_id,
         category=product.category,
+        description=product.description,
+        image_url=product.image_url,
         specifications=product.specifications or {},
+        is_demo=product.is_demo,
         offers_count=len(rows),
         min_price=min(prices) if prices else None,
         max_discount=max(discounts) if discounts else None,
@@ -71,8 +102,13 @@ def _offer_out(offer: CompetitorOffer) -> OfferOut:
         current_price=float(offer.current_price),
         old_price=_money(offer.old_price),
         discount=_money(offer.discount),
-        availability=offer.availability,
+        availability=availability_from_status(offer.availability_status),
+        availability_status=offer.availability_status,
+        stock_quantity=offer.stock_quantity,
         promotion=offer.promotion,
+        promotion_description=offer.promotion_description,
+        product_url=offer.product_url,
+        is_demo=offer.is_demo,
         updated_at=offer.updated_at,
     )
 
@@ -129,6 +165,7 @@ def list_products(
         total=total,
         limit=limit,
         offset=offset,
+        prices_are_demonstrative=prices_are_demonstrative(db),
     )
 
 
@@ -160,12 +197,16 @@ def list_stores(db: Session = Depends(get_db)) -> list[StoreOut]:
 @router.post("/offers", response_model=OfferWriteOut, tags=["offers"])
 def create_offer(payload: OfferIn, db: Session = Depends(get_db)) -> OfferWriteOut:
     try:
-        result = upsert_offer(db, payload.model_dump())
+        result = upsert_offer(db, payload.model_dump(exclude_unset=True))
         db.commit()
     except DataValidationError as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except Exception as exc:
+    except IntegrityError as exc:
+        db.rollback()
+        logger.exception("ограничение базы при сохранении предложения")
+        raise HTTPException(status_code=409, detail="нарушено ограничение базы") from exc
+    except SQLAlchemyError as exc:
         db.rollback()
         logger.exception("не удалось сохранить предложение")
         raise HTTPException(status_code=500, detail="не удалось сохранить предложение") from exc
@@ -188,7 +229,7 @@ def run_matching(db: Session = Depends(get_db)) -> MatchingOut:
     try:
         result = match_all(db)
         db.commit()
-    except Exception as exc:
+    except SQLAlchemyError as exc:
         db.rollback()
         logger.exception("сопоставление завершилось ошибкой")
         raise HTTPException(status_code=500, detail="не удалось выполнить сопоставление") from exc
@@ -218,7 +259,7 @@ def _analytics(offers: list[CompetitorOffer], history: list) -> AnalyticsOut:
         return AnalyticsOut(offers_count=0, in_stock_count=0)
     prices = [float(item.current_price) for item in offers]
     discounts = [float(item.discount) for item in offers if item.discount is not None]
-    available = [item for item in offers if item.availability is True]
+    available = [item for item in offers if item.availability_status == "in_stock"]
     pool = available or offers
     best = min(pool, key=lambda item: item.current_price)
     by_offer: dict[int, list] = defaultdict(list)
@@ -252,3 +293,121 @@ def get_dashboard(product_id: int, db: Session = Depends(get_db)) -> DashboardOu
         history=[_history_out(item) for item in history],
         analytics=_analytics(offers, history),
     )
+
+
+def _match_out(row: ProductMatch) -> ProductMatchOut:
+    return ProductMatchOut(
+        id=row.id,
+        product_id=row.product_id,
+        competitor_product_id=row.competitor_product_id,
+        store_name=row.competitor_product.store.name,
+        match_score=float(row.match_score),
+        match_method=row.match_method,
+        match_status=row.match_status,
+        created_at=row.created_at,
+        verified_at=row.verified_at,
+    )
+
+
+@router.get("/products/{product_id}/analytics", response_model=ProductPriceAnalyticsOut, tags=["analytics"])
+def get_product_analytics(
+    product_id: int,
+    days: int = Query(default=30, ge=1, le=365),
+    db: Session = Depends(get_db),
+) -> ProductPriceAnalyticsOut:
+    product = _require_product(db, product_id)
+    return ProductPriceAnalyticsOut.model_validate(product_price_analytics(db, product.id, days=days))
+
+
+@router.get("/analytics/discounts", response_model=list[DiscountRowOut], tags=["analytics"])
+def get_discounts(limit: int = Query(default=10, ge=1, le=100), db: Session = Depends(get_db)) -> list[DiscountRowOut]:
+    return [DiscountRowOut.model_validate(item) for item in largest_discounts(db, limit=limit)]
+
+
+@router.get("/analytics/promotions", response_model=list[PromotionRowOut], tags=["analytics"])
+def get_promotions(db: Session = Depends(get_db)) -> list[PromotionRowOut]:
+    return [PromotionRowOut.model_validate(item) for item in promotions_by_store(db)]
+
+
+@router.get("/analytics/availability", response_model=AvailabilitySummaryOut, tags=["analytics"])
+def get_availability(db: Session = Depends(get_db)) -> AvailabilitySummaryOut:
+    return AvailabilitySummaryOut.model_validate(availability_summary(db))
+
+
+@router.get("/product-matches", response_model=list[ProductMatchOut], tags=["matching"])
+def list_product_matches(
+    product_id: int | None = None,
+    status: str | None = None,
+    db: Session = Depends(get_db),
+) -> list[ProductMatchOut]:
+    stmt = select(ProductMatch).options(
+        selectinload(ProductMatch.competitor_product).selectinload(CompetitorProduct.store)
+    )
+    if product_id is not None:
+        stmt = stmt.where(ProductMatch.product_id == product_id)
+    if status:
+        stmt = stmt.where(ProductMatch.match_status == status)
+    rows = db.scalars(stmt.order_by(ProductMatch.id)).all()
+    return [_match_out(item) for item in rows]
+
+
+@router.post("/product-matches/{match_id}/confirm", response_model=ProductMatchOut, tags=["matching"])
+def confirm_product_match(match_id: int, db: Session = Depends(get_db)) -> ProductMatchOut:
+    try:
+        row = confirm_match(db, match_id)
+        db.commit()
+        db.refresh(row)
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.exception("не удалось подтвердить сопоставление")
+        raise HTTPException(status_code=500, detail="не удалось подтвердить сопоставление") from exc
+    row = db.scalar(
+        select(ProductMatch)
+        .where(ProductMatch.id == match_id)
+        .options(selectinload(ProductMatch.competitor_product).selectinload(CompetitorProduct.store))
+    )
+    return _match_out(row)
+
+
+@router.post("/product-matches/{match_id}/reject", response_model=ProductMatchOut, tags=["matching"])
+def reject_product_match(match_id: int, db: Session = Depends(get_db)) -> ProductMatchOut:
+    try:
+        row = reject_match(db, match_id)
+        db.commit()
+    except LookupError as exc:
+        db.rollback()
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.exception("не удалось отклонить сопоставление")
+        raise HTTPException(status_code=500, detail="не удалось отклонить сопоставление") from exc
+    row = db.scalar(
+        select(ProductMatch)
+        .where(ProductMatch.id == match_id)
+        .options(selectinload(ProductMatch.competitor_product).selectinload(CompetitorProduct.store))
+    )
+    return _match_out(row)
+
+
+@router.post("/collection/run", response_model=CollectionRunOut, tags=["collection"])
+def run_collection(
+    sources: str | None = Query(default=None, description="Ключи через запятую: eldorado, compday"),
+    db: Session = Depends(get_db),
+) -> CollectionRunOut:
+    selected = [item.strip() for item in sources.split(",") if item.strip()] if sources else None
+    try:
+        result = collect_prices(db, sources=selected)
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.exception("сбор цен не записан")
+        raise HTTPException(status_code=500, detail="не удалось сохранить результат сбора") from exc
+    return CollectionRunOut.model_validate(result)
+
+
+@router.get("/collection-logs", response_model=list[CollectionLogOut], tags=["collection"])
+def list_collection_logs(db: Session = Depends(get_db)) -> list[CollectionLogOut]:
+    rows = db.scalars(select(CollectionLog).order_by(CollectionLog.started_at.desc(), CollectionLog.id.desc())).all()
+    return [CollectionLogOut.model_validate(item) for item in rows]

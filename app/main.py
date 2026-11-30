@@ -1,17 +1,17 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes import router
+from app.bootstrap import init_database
 from app.config import get_settings
-from app.database import Base, SessionLocal, engine
+from app.database import check_connection
 from app.logging_config import setup_logging
 from app.scheduler import shutdown_scheduler, start_scheduler
-from app.services.seed import seed_citilink
 
 logger = logging.getLogger(__name__)
 
@@ -20,18 +20,7 @@ logger = logging.getLogger(__name__)
 async def lifespan(_app: FastAPI):
     settings = get_settings()
     setup_logging(settings.log_level)
-    Base.metadata.create_all(bind=engine)
-    if settings.seed_on_startup:
-        db = SessionLocal()
-        try:
-            seed_citilink(db)
-            db.commit()
-        except Exception:
-            db.rollback()
-            logger.exception("не удалось загрузить тестовые данные")
-            raise
-        finally:
-            db.close()
+    init_database()
     if settings.scheduler_enabled:
         start_scheduler()
     yield
@@ -57,7 +46,12 @@ def create_app() -> FastAPI:
 
     @app.get("/health", tags=["service"])
     def health() -> dict:
-        return {"status": "ok"}
+        try:
+            check_connection()
+        except Exception as exc:
+            logger.exception("база недоступна")
+            raise HTTPException(status_code=503, detail="база данных недоступна") from exc
+        return {"status": "ok", "database": "ok"}
 
     @app.get("/", include_in_schema=False)
     def root() -> dict:

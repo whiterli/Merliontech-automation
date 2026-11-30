@@ -32,6 +32,11 @@ STORE_ALIASES: dict[str, tuple[str, str | None]] = {
     "megamarket": ("Мегамаркет", "https://megamarket.ru"),
     "мегамаркет": ("Мегамаркет", "https://megamarket.ru"),
     "сбермегамаркет": ("Мегамаркет", "https://megamarket.ru"),
+    "onlinetrade": ("ОнлайнТрейд", "https://www.onlinetrade.ru"),
+    "онлайнтрейд": ("ОнлайнТрейд", "https://www.onlinetrade.ru"),
+    "online-trade": ("ОнлайнТрейд", "https://www.onlinetrade.ru"),
+    "compday": ("CompDay", "https://www.compday.ru"),
+    "компдей": ("CompDay", "https://www.compday.ru"),
 }
 
 NAME_STOPWORDS = {
@@ -224,6 +229,20 @@ def parse_discount(value) -> Decimal | None:
     if amount < 0 or amount > 100:
         raise DataValidationError(f"скидка вне диапазона 0..100: {value}")
     return amount.quantize(MONEY)
+
+
+def parse_stock(value) -> int | None:
+    if is_blank(value):
+        return None
+    if isinstance(value, bool):
+        raise DataValidationError("остаток должен быть целым числом")
+    try:
+        amount = Decimal(str(value).strip().replace(" ", ""))
+    except (InvalidOperation, ValueError) as exc:
+        raise DataValidationError(f"не удалось разобрать остаток: {value}") from exc
+    if amount < 0 or amount != amount.to_integral_value():
+        raise DataValidationError(f"некорректный остаток: {value}")
+    return int(amount)
 
 
 def parse_availability(value) -> bool | None:

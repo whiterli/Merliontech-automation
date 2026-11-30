@@ -1,11 +1,10 @@
 from collections.abc import Generator
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.config import get_settings
-
 
 class Base(DeclarativeBase):
     pass
@@ -32,6 +31,23 @@ def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
     cursor = dbapi_connection.cursor()
     cursor.execute("PRAGMA foreign_keys=ON")
     cursor.close()
+
+
+def ensure_schema() -> None:
+    """Доводит схему до head. Пустая база, старая схема и create_all проходят одним upgrade."""
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+
+    configuration = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    configuration.set_main_option("sqlalchemy.url", get_settings().database_url.replace("%", "%%"))
+    command.upgrade(configuration, "head")
+
+
+def check_connection() -> None:
+    with engine.connect() as connection:
+        connection.execute(text("SELECT 1"))
 
 
 def get_db() -> Generator[Session, None, None]:
