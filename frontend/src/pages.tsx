@@ -21,7 +21,7 @@ export function Overview({ data }: { data: CatalogData }) {
     { label: 'Товары под наблюдением', value: data.products.length, icon: Package, tone: 'blue', context: `${sortedUnique(data.products.map(product => product.category)).length} категорий` },
     { label: 'Найденные предложения', value: data.offers.length, icon: Boxes, tone: 'violet', context: `${new Set(data.offers.map(offer => offer.store.id)).size} магазинов с предложениями` },
     { label: 'Товары со скидкой', value: discounted.size, icon: Tag, tone: 'mint', context: 'По последним данным магазинов' },
-    { label: 'Отсутствуют у конкурентов', value: missing, icon: PackageMinus, tone: 'peach', context: `Без предложений: ${noOffers} · Нет в наличии: ${missing - noOffers}` },
+    { label: 'Нет в наличии', value: missing, icon: PackageMinus, tone: 'peach', context: `Без предложений: ${noOffers} · Нет в наличии: ${missing - noOffers}` },
   ];
   return <>
     <Title title="Обзор рынка" description="Цены, скидки и наличие товаров у конкурентов" action={<a className="button primary" href="#/catalog">Открыть каталог <ArrowRight size={16} /></a>} />
@@ -107,19 +107,18 @@ export function Detail({ id, revision, retry }: { id: number; revision: number; 
 }
 
 function DetailContent({ product, offers, history }: NonNullable<Awaited<ReturnType<typeof loadProduct>>>) {
-  const competitors = offers.filter(isCompetitor);
   const own = offers.filter(offer => !isCompetitor(offer));
   const specifications = Object.entries(product.specifications);
   return <>
     <Title title={product.name} description={product.category ?? undefined} />
     <Panel title="О товаре">
-      <dl className="specs"><div><dt>Производитель</dt><dd>{product.brand || '—'}</dd></div><div><dt>Модель</dt><dd>{product.model || '—'}</dd></div><div><dt>Артикул Ситилинка</dt><dd>{product.article || '—'}</dd></div><div><dt>Цена Ситилинка</dt><dd>{money(cheapest(own))}</dd></div></dl>
+      <dl className="specs"><div><dt>Производитель</dt><dd>{product.brand || '—'}</dd></div><div><dt>Модель</dt><dd>{product.model || '—'}</dd></div><div><dt>Артикул Ситилинка</dt><dd>{product.article || '—'}</dd></div><div><dt>Цена Ситилинка</dt><dd>{money(cheapest(own.length ? own : offers))}</dd></div></dl>
       {specifications.length > 0 && <dl className="specs extra-specs">{specifications.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{specValue(value)}</dd></div>)}</dl>}
     </Panel>
-    <Panel title="Предложения конкурентов" description={competitors.length === 1 ? 'Найдено одно подтверждённое предложение' : undefined} action={<a className="button secondary" href={`#/compare/${product.id}`}>Сравнить цены <ArrowRight size={16} /></a>}>
-      <OffersTable offers={competitors} />
+    <Panel title="Предложения магазинов" description={offers.length === 1 ? 'Пока есть одно подтверждённое предложение' : undefined} action={<a className="button secondary" href={`#/compare/${product.id}`}>Сравнить цены <ArrowRight size={16} /></a>}>
+      <OffersTable offers={offers} />
     </Panel>
-    <PriceHistory key={product.id} history={filterHistory(history, competitors)} />
+    <PriceHistory key={product.id} history={filterHistory(history, offers)} />
   </>;
 }
 

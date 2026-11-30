@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BarChart3, Clock3, LayoutDashboard, List, Menu, RefreshCw, Search, Settings as SettingsIcon, Store, Tag, X, Radio, Waves } from 'lucide-react';
+import { BarChart3, Clock3, LayoutDashboard, List, Menu, RefreshCw, Search, Settings as SettingsIcon, Store, Tag, X, Radio } from 'lucide-react';
 import { dataLabel, demoMode } from './api';
-import { filterHistory, isCompetitor, loadCatalog, timestamp } from './data';
+import { loadCatalog, timestamp } from './data';
 import { Catalog, Detail, Overview, ProductAnalysis, Promotions, Settings, Stores } from './pages';
 import { Pending, Problem, Updated } from './ui';
 import { useData } from './useData';
@@ -42,16 +42,16 @@ function App() {
 
   const snapshot = result.status === 'success' ? result.data : undefined;
   const latest = snapshot?.offers.reduce<string | undefined>((value, offer) => !value || timestamp(offer.updated_at) > timestamp(value) ? offer.updated_at : value, undefined);
-  const competitorOffers = snapshot?.offers.filter(isCompetitor) ?? [];
-  const catalog = snapshot && { ...snapshot, offers: competitorOffers, history: filterHistory(snapshot.history, competitorOffers) };
+  const catalog = snapshot;
   const query = new URLSearchParams(params).get('q') ?? '';
 
   return <div className="app-shell">
     <a className="skip-link" href="#content" onClick={event => { event.preventDefault(); document.getElementById('content')?.focus(); }}>К содержимому</a>
     {drawer && <button className="drawer-overlay" aria-label="Закрыть меню" onClick={() => setDrawer(false)} />}
     <aside id="navigation" className={`sidebar ${drawer ? 'open' : ''}`}>
-      <a className="brand" href="#/home" onClick={() => setDrawer(false)}><span className="mark"><Waves size={22} strokeWidth={2.5} /></span><span>MERLION<span>PRICE MONITOR</span></span></a>
+      <a className="brand" href="#/home" onClick={() => setDrawer(false)}><span className="mark">M</span><span>MERLION<span>PRICE MONITOR</span></span></a>
       <button className="icon-button drawer-close" aria-label="Закрыть меню" onClick={() => setDrawer(false)}><X size={22} /></button>
+      <p className="nav-label">Разделы</p>
       <nav aria-label="Основное меню">
         {navigation.map(({ key, label, icon: Icon }) => <a key={key} href={`#/${key}`} aria-current={section === key ? 'page' : undefined} onClick={() => setDrawer(false)}><Icon size={19} />{label}</a>)}
       </nav>
