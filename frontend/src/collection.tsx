@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, Play } from 'lucide-react';
 import { api, demoMode, errorText } from './api';
 import { formatDate } from './data';
@@ -9,6 +9,8 @@ import { Title } from './pages';
 
 export const duration = (ms: number | null) =>
   ms == null ? '—' : ms < 1000 ? `${ms} мс` : `${(ms / 1000).toFixed(1).replace('.', ',')} с`;
+
+const POLL_MS = 5000;
 
 function RunReport({ result }: { result: CollectionRun }) {
   return <Panel title="Результат последнего запуска" description="Отчёт вернул backend сразу после завершения сбора">
@@ -29,37 +31,69 @@ function RunReport({ result }: { result: CollectionRun }) {
 
 export function Collection({ onCollected }: { onCollected: () => void }) {
   const [revision, setRevision] = useState(0);
-  const [running, setRunning] = useState(false);
+  const [tick, setTick] = useState(0);
+  const [launching, setLaunching] = useState(false);
   const [runResult, setRunResult] = useState<CollectionRun | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
   const sourcesRequest = useCallback(
     (signal: AbortSignal) => demoMode ? Promise.resolve([]) : api.collectionSources(signal), []);
   const historyRequest = useCallback(
     (signal: AbortSignal) => demoMode ? Promise.resolve({ items: [], total: 0, limit: 50, offset: 0 }) : api.collectionHistory(signal), []);
+  const statusRequest = useCallback(
+    (signal: AbortSignal) => demoMode ? Promise.resolve(null) : api.collectionStatus(signal), []);
   const sources = useData(sourcesRequest, `sources:${revision}`);
   const history = useData(historyRequest, `history:${revision}`);
+  const status = useData(statusRequest, `status:${tick}`);
+  const info = status.status === 'success' ? status.data : null;
+  const remoteRunning = !!info?.running;
+  const wasRunning = useRef(false);
+
+  // Пока идёт сбор, опрашиваем статус; по завершении обновляем журнал и каталог.
+  useEffect(() => {
+    if (!remoteRunning) return;
+    const timer = setInterval(() => setTick(value => value + 1), POLL_MS);
+    return () => clearInterval(timer);
+  }, [remoteRunning]);
+  useEffect(() => {
+    if (wasRunning.current && !remoteRunning && status.status === 'success') {
+      setRevision(value => value + 1);
+      onCollected();
+    }
+    wasRunning.current = remoteRunning;
+  }, [remoteRunning, status.status, onCollected]);
+
+  const busy = launching || remoteRunning;
+  const nextRun = info?.jobs.find(job => job.id === 'collect-catalog-full-cycle')?.next_run_at;
 
   const run = async () => {
-    setRunning(true);
+    setLaunching(true);
     setRunError(null);
     setRunResult(null);
     try {
       const result = await api.runCollection();
       setRunResult(result);
       setRevision(value => value + 1);
+      setTick(value => value + 1);
       onCollected();
     } catch (error) {
       setRunError(errorText(error));
+      setTick(value => value + 1);
     } finally {
-      setRunning(false);
+      setLaunching(false);
     }
   };
 
   return <>
     <Title title="Сбор данных" description="Статусы источников, журнал запусков парсеров и ручной сбор цен" action={!demoMode &&
-      <button className="button primary" onClick={run} disabled={running}>
-        {running ? <Activity size={16} className="spin" /> : <Play size={16} />}<span>{running ? 'Сбор выполняется…' : 'Запустить сбор'}</span>
+      <button className="button primary" onClick={run} disabled={busy}>
+        {busy ? <Activity size={16} className="spin" /> : <Play size={16} />}<span>{busy ? 'Сбор выполняется…' : 'Запустить сбор'}</span>
       </button>} />
+    {remoteRunning && info?.current && <div className="demo-strip" role="status"><Activity size={15} className="spin" />
+      Сбор выполняется с {formatDate(info.current.started_at)} МСК · {info.current.trigger === 'manual' ? 'запущен вручную' : 'запущен планировщиком'} · повторный запуск заблокирован</div>}
+    {!demoMode && info && !info.running && <div className="demo-strip scheduler-strip" role="status"><span className="demo-dot" />
+      {info.scheduler_enabled
+        ? `Планировщик: полный цикл каждые ${info.parsers_interval_minutes} мин${nextRun ? ` · следующий запуск ${formatDate(nextRun)} МСК` : ''}`
+        : 'Планировщик отключён (SCHEDULER_ENABLED=false) · доступен только ручной запуск'}</div>}
     {demoMode && <div className="demo-strip" role="status"><span className="demo-dot" />Демонстрационный режим: сбор данных недоступен, журнал относится к реальному API. Отключите VITE_DEMO_MODE, чтобы работать с живыми источниками.</div>}
     {runError && <Problem message={runError} retry={run} />}
     {runResult && <RunReport result={runResult} />}

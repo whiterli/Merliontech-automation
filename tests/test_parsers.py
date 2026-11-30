@@ -220,8 +220,8 @@ def test_unavailable_source_does_not_invent_offers(client):
 
 def test_collection_endpoint_returns_report(client, monkeypatch):
     monkeypatch.setattr(
-        "app.api.routes.collect_prices",
-        lambda db, sources=None, fetcher=None: {"sources": []},
+        "app.api.routes.run_full_cycle",
+        lambda sources=None, trigger="manual", **kwargs: {"collection": {"sources": []}, "matching": None},
     )
     response = client.post("/api/collection/run?sources=eldorado")
     assert response.status_code == 200

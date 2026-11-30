@@ -1,3 +1,4 @@
+import logging
 from logging.config import fileConfig
 
 from alembic import context
@@ -12,8 +13,11 @@ _configured_url = config.get_main_option("sqlalchemy.url")
 if not _configured_url or _configured_url.startswith("driver://"):
     config.set_main_option("sqlalchemy.url", get_settings().database_url.replace("%", "%%"))
 
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+# Когда миграции запускаются внутри приложения, root уже настроен в
+# setup_logging: не переопределяем его и не отключаем существующие логгеры,
+# иначе пропадают журналы планировщика и сервисов.
+if config.config_file_name is not None and not logging.getLogger().handlers:
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 

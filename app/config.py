@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     scheduler_interval_minutes: int = 15
     collection_sources: dict[SourceName, CollectionProducts] = Field(default_factory=dict)
     collection_interval_minutes: PositiveInt = 15
+    # Полный цикл сбора каталога (Ситилинк → конкуренты → сопоставление).
+    collection_parsers_interval_minutes: PositiveInt = 60
+    collection_run_on_startup: bool = False
     seed_on_startup: bool = True
     log_level: str = "INFO"
 

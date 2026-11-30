@@ -259,3 +259,23 @@ class CollectionSourceOut(BaseModel):
     source: str
     status: CollectionStatus | Literal["never_run"]
     last_run: CollectionLogOut | None = None
+
+
+class CurrentRunOut(BaseModel):
+    started_at: datetime
+    trigger: str
+    sources: list[str] | None = None
+
+
+class SchedulerJobOut(BaseModel):
+    id: str
+    next_run_at: datetime | None = None
+
+
+class CollectionStatusOut(BaseModel):
+    running: bool
+    current: CurrentRunOut | None = None
+    scheduler_enabled: bool
+    parsers_interval_minutes: int
+    jobs: list[SchedulerJobOut] = Field(default_factory=list)
+    last_run: CollectionLogOut | None = None

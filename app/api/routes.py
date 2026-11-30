@@ -26,6 +26,9 @@ from app.schemas import (
     CollectionLogOut,
     CollectionRunOut,
     CollectionSourceOut,
+    CollectionStatusOut,
+    CurrentRunOut,
+    SchedulerJobOut,
     DashboardOut,
     DiscountRowOut,
     HistoryPointOut,
@@ -41,7 +44,7 @@ from app.schemas import (
     ReviewOut,
     StoreOut,
 )
-from app.services.collection import collect_prices
+from app.services.collection_run import CollectionInProgressError, current_run, run_full_cycle
 from app.services.analytics import (
     availability_summary,
     largest_discounts,
@@ -399,16 +402,41 @@ def reject_product_match(match_id: int, db: Session = Depends(get_db)) -> Produc
 @router.post("/collection/run", response_model=CollectionRunOut, tags=["collection"])
 def run_collection(
     sources: str | None = Query(default=None, description="Ключи через запятую: eldorado, compday"),
-    db: Session = Depends(get_db),
 ) -> CollectionRunOut:
+    """Ручной запуск полного цикла: сбор → сопоставление.
+
+    Выполняется под общей с планировщиком блокировкой: повторный запуск,
+    пока идёт сбор, отклоняется с 409.
+    """
     selected = [item.strip() for item in sources.split(",") if item.strip()] if sources else None
     try:
-        result = collect_prices(db, sources=selected)
+        result = run_full_cycle(sources=selected, trigger="manual")
+    except CollectionInProgressError as exc:
+        raise HTTPException(status_code=409, detail="сбор уже выполняется") from exc
     except SQLAlchemyError as exc:
-        db.rollback()
         logger.exception("сбор цен не записан")
         raise HTTPException(status_code=500, detail="не удалось сохранить результат сбора") from exc
-    return CollectionRunOut.model_validate(result)
+    return CollectionRunOut.model_validate(result["collection"])
+
+
+@router.get("/collection/status", response_model=CollectionStatusOut, tags=["collection"])
+def collection_status(db: Session = Depends(get_db)) -> CollectionStatusOut:
+    """Текущий и последний запуск сбора, состояние планировщика."""
+    from app.scheduler import scheduler_jobs
+
+    settings = get_settings()
+    current = current_run()
+    last = db.scalar(
+        select(CollectionLog).order_by(CollectionLog.started_at.desc(), CollectionLog.id.desc()).limit(1)
+    )
+    return CollectionStatusOut(
+        running=current is not None,
+        current=CurrentRunOut.model_validate(current) if current is not None else None,
+        scheduler_enabled=settings.scheduler_enabled,
+        parsers_interval_minutes=settings.collection_parsers_interval_minutes,
+        jobs=[SchedulerJobOut.model_validate(item) for item in scheduler_jobs()],
+        last_run=CollectionLogOut.model_validate(last) if last is not None else None,
+    )
 
 
 @router.get("/collection/history", response_model=CollectionHistoryOut, tags=["collection"])

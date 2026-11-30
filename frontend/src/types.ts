@@ -93,3 +93,12 @@ export interface SourceRun {
   offers: CollectedOffer[];
 }
 export interface CollectionRun { sources: SourceRun[] }
+export interface SchedulerJob { id: string; next_run_at: string | null }
+export interface CollectionStatus {
+  running: boolean;
+  current: { started_at: string; trigger: string; sources: string[] | null } | null;
+  scheduler_enabled: boolean;
+  parsers_interval_minutes: number;
+  jobs: SchedulerJob[];
+  last_run: CollectionLog | null;
+}

@@ -55,6 +55,8 @@ button, input, select { font: inherit; }
 main { max-width: 1200px; padding: 16px 28px 40px; margin-inline: auto; display: grid; gap: 16px; min-width: 0; }
 main:focus { outline: none; }
 .demo-strip { background: #e8f0ff; color: #1a3f99; display: flex; align-items: center; gap: 8px; padding: 10px 14px; font-size: 13px; font-weight: 600; border-radius: 12px; }
+.scheduler-strip { background: #f5f5f5; color: #666; font-weight: 550; }
+.scheduler-strip .demo-dot { background: #999; }
 .demo-dot { width: 8px; height: 8px; border-radius: 50%; background: #2d6bff; }
 
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }

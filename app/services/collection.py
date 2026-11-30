@@ -256,7 +256,34 @@ def collect_prices(db: Session, sources: list[str] | None = None, fetcher=None) 
         selected = parsers if requested is None else [parser_by_key(fetcher, key) for key in requested]
         live = [parser for parser in selected if parser is not None]
         for parser in live:
-            report.append(_collect_parser(db, parser, queries))
+            try:
+                report.append(_collect_parser(db, parser, queries))
+            except Exception as exc:
+                # Падение одного источника не останавливает остальные.
+                db.rollback()
+                logger.exception("источник %s завершился непредвиденной ошибкой", parser.store_name)
+                failure = _empty_source(
+                    parser.key,
+                    parser.store_name,
+                    status="failed",
+                    limitation=f"внутренняя ошибка сборщика: {exc.__class__.__name__}",
+                )
+                try:
+                    store = ensure_store(db, parser.store_name)
+                    failure["log_id"] = _finish_log(
+                        db,
+                        store,
+                        status="failed",
+                        found=0,
+                        updated=0,
+                        errors=1,
+                        message=failure["limitation"],
+                    )
+                    db.commit()
+                except SQLAlchemyError:
+                    db.rollback()
+                    logger.exception("не удалось записать журнал падения источника %s", parser.store_name)
+                report.append(failure)
         limitations = UNAVAILABLE_SOURCES if requested is None else []
         if requested is not None:
             limitations = [item for key in requested if (item := limitation_by_key(key)) is not None]
