@@ -4,6 +4,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 
 from app.config import get_settings
 from app.database import SessionLocal
+from app.services.collection import collect_configured_sources
 from app.services.offers import match_all
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,23 @@ def _matching_job() -> None:
         db.close()
 
 
+def _collection_job() -> None:
+    try:
+        runs = collect_configured_sources()
+    except Exception:
+        logger.exception("плановый сбор карточек завершился ошибкой")
+        return
+    for run in runs:
+        logger.info(
+            "плановый сбор: источник=%s статус=%s проверено=%s найдено=%s ошибок=%s",
+            run.source,
+            run.status,
+            run.checked_count,
+            run.found_count,
+            run.error_count,
+        )
+
+
 def start_scheduler() -> None:
     global _scheduler
     if _scheduler is not None:
@@ -41,6 +59,14 @@ def start_scheduler() -> None:
         id="match-products",
         replace_existing=True,
     )
+    if settings.collection_sources:
+        scheduler.add_job(
+            _collection_job,
+            trigger="interval",
+            minutes=settings.collection_interval_minutes,
+            id="collect-product-urls",
+            replace_existing=True,
+        )
     scheduler.start()
     _scheduler = scheduler
     logger.info("планировщик запущен, интервал %s мин", settings.scheduler_interval_minutes)

@@ -1,5 +1,6 @@
 """Сопоставление одинаковых товаров из разных магазинов."""
 
+import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
@@ -21,6 +22,7 @@ class ProductIdentity:
     model: str | None = None
     article: str | None = None
     specifications: dict | None = None
+    category: str | None = None
 
 
 @dataclass
@@ -101,13 +103,64 @@ def score_products(left: ProductIdentity, right: ProductIdentity) -> MatchResult
     same_brand = brands_present and normalize_text(left.brand) == normalize_text(right.brand)
     relation = model_relation(left, right)
 
-    if left_article and right_article and left_article == right_article:
-        reasons.append("совпал артикул")
-        return MatchResult(0.97, "match", reasons, blocked=False)
+    same_article = bool(left_article and left_article == right_article)
+    if brands_present and not same_brand:
+        return MatchResult(0.0, "none", ["разные бренды"], blocked=True)
+    if relation == "conflict":
+        return MatchResult(0.0, "none", ["разные модели или модификации"], blocked=True)
 
-    if same_brand and relation == "conflict":
-        reasons.append("разные модели одного бренда")
-        return MatchResult(0.0, "none", reasons, blocked=True)
+    if left.category and right.category and normalize_text(left.category) != normalize_text(right.category):
+        if same_article or same_brand and relation == "same":
+            return MatchResult(0.74, "review", ["разные категории устройств"])
+
+    def capacities(item: ProductIdentity) -> set[int]:
+        text = f"{item.name} {item.model or ''}".lower()
+        return {
+            int(number) * (1024 if unit in {"tb", "тб"} else 1)
+            for number, unit in re.findall(r"(\d+)\s*(gb|гб|tb|тб)\b", text)
+        }
+
+    left_capacity, right_capacity = capacities(left), capacities(right)
+    if left_capacity and right_capacity and left_capacity != right_capacity:
+        return MatchResult(0.0, "none", ["разный объём памяти"], blocked=True)
+
+    def specs(item: ProductIdentity) -> dict[str, str]:
+        return {
+            normalize_text(str(key)): str(value).strip().lower().replace(",", ".")
+            for key, value in (item.specifications or {}).items()
+            if value is not None and str(value).strip()
+        }
+
+    left_specs, right_specs = specs(left), specs(right)
+    critical = {
+        "память",
+        "оперативная память",
+        "накопитель",
+        "объем",
+        "диагональ",
+        "экран",
+        "тип",
+        "процессор",
+        "видеокарта",
+        "поколение",
+        "модификация",
+    }
+    for key in sorted(critical & left_specs.keys() & right_specs.keys()):
+        if left_specs[key] != right_specs[key]:
+            return MatchResult(0.0, "none", [f"{key}: {left_specs[key]} / {right_specs[key]}"], blocked=True)
+
+    def colors(item: ProductIdentity) -> set[str]:
+        return set(normalize_text(f"{item.name} {item.model or ''}").split()) & COLOR_TOKENS
+
+    left_colors, right_colors = colors(left), colors(right)
+    different_color = (left_colors and right_colors and left_colors.isdisjoint(right_colors)) or (
+        "цвет" in left_specs and "цвет" in right_specs and left_specs["цвет"] != right_specs["цвет"]
+    )
+    if different_color and (same_article or (same_brand and relation in {"same", "variant"})):
+        return MatchResult(0.74, "review", ["различается цвет"])
+
+    if same_article:
+        return MatchResult(0.97, _decision(0.97, False), ["совпал артикул"])
 
     name_score = _name_similarity(left, right)
     spec_score = _spec_similarity(left, right)
@@ -118,7 +171,7 @@ def score_products(left: ProductIdentity, right: ProductIdentity) -> MatchResult
             reasons.append("названия похожи")
         if spec_score >= 0.5:
             reasons.append("характеристики совпали")
-        return MatchResult(0.93, "match", reasons, blocked=False)
+        return MatchResult(0.93, _decision(0.93, False), reasons, blocked=False)
 
     score = 0.0
     if same_brand and relation == "variant":

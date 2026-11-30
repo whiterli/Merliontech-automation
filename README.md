@@ -70,6 +70,25 @@ alembic upgrade head
 
 SQLite используется, если `DATABASE_URL` не задан. PostgreSQL — строка из `.env.example` и база из `docker compose up -d`. Оба варианта проходят одну и ту же миграцию.
 
+## Сбор по URL карточек
+
+В `.env` можно задать публичные страницы с разметкой Schema.org `Product` и `Offer`. Ключ словаря — имя источника и магазина. `article` нужен, если надо сверить артикул карточки.
+
+```dotenv
+COLLECTION_SOURCES={"Магазин":["https://shop.example/products/item",{"url":"https://shop.example/products/another","article":"SKU-123"}]}
+COLLECTION_INTERVAL_MINUTES=15
+```
+
+При `SCHEDULER_ENABLED=true` эти страницы собираются раз в `COLLECTION_INTERVAL_MINUTES`. Разовый запуск:
+
+```powershell
+python -m app.services.collection
+```
+
+Если `COLLECTION_SOURCES` пуст, та же команда собирает публичные карточки Эльдорадо и CompDay по 14 товарам Ситилинка. Явный список витрин: `python -m app.services.collection --sources eldorado,compday`.
+
+На каждый URL даётся три попытки и таймаут 10 секунд. Пауза между повторами начинается с 0,5 секунды и удваивается. `Retry-After` учитывается, пока ожидание не длиннее 10 секунд. HTTP 403 останавливает текущий источник, HTTP 404 помечает карточку как ненайденную. Нет цены или цена некорректна — прежнее предложение и его история не меняются. Если товара нет в наличии, обновляется только наличие. Журнал запуска: `GET /api/collection/history` и `GET /api/collection/sources`. Если база недоступна, итог пишется в журнал приложения.
+
 Без Docker поставьте PostgreSQL 14+ сами и поправьте пользователя, пароль и имя базы в `DATABASE_URL`. Пароль в репозиторий не кладётся: рабочий файл — `.env`, в git есть только `.env.example`.
 
 ### Проверка тестами

@@ -61,3 +61,24 @@ def test_color_variant_goes_to_review():
     result = score_products(left, right)
     assert result.decision == "review"
     assert result.blocked is False
+
+
+@pytest.mark.parametrize(
+    ("left", "right", "decision"),
+    [
+        (ProductIdentity("Phone", "A", "X", "123"), ProductIdentity("Phone", "B", "X", "123"), "none"),
+        (ProductIdentity("Phone 128GB", "A", "X"), ProductIdentity("Phone 256GB", "A", "X"), "none"),
+        (ProductIdentity("CPU", "A", "M2", "123"), ProductIdentity("CPU", "A", "M3", "123"), "none"),
+        (ProductIdentity("Mouse Black", "A", "X"), ProductIdentity("Mouse White", "A", "X"), "review"),
+        (
+            ProductIdentity("PC", "A", "X", specifications={"память": "16 ГБ"}),
+            ProductIdentity("PC", "A", "X"),
+            "match",
+        ),
+        (ProductIdentity("Mouse", "A", "X"), ProductIdentity("Mouse", "A", "X"), "match"),
+    ],
+)
+def test_identity_conflicts(left, right, decision):
+    result = score_products(left, right)
+    assert result.decision == decision
+    assert result.reasons

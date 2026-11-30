@@ -3,12 +3,17 @@
 import argparse
 import json
 import logging
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from datetime import datetime
+from time import monotonic
 
+import httpx
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.config import get_settings
+from app.config import CollectionProductSettings, get_settings
 from app.database import SessionLocal, ensure_schema
 from app.logging_config import setup_logging
 from app.models import CollectionLog, Product, Store, utcnow
@@ -17,10 +22,14 @@ from app.parsers.http import PageFetcher
 from app.parsers.registry import UNAVAILABLE_SOURCES, limitation_by_key, parser_by_key, working_parsers
 from app.parsers.selection import choose_listing
 from app.services.normalization import DataValidationError, canonical_store, parse_price
-from app.services.offers import upsert_offer
+from app.services.offers import mark_offer_unavailable, upsert_offer
+from app.services.parsers import CollectionSource, ProductCollection, ProductParser, ProductTarget
 from app.services.seed import load_citilink_payloads, seed_citilink
 
 logger = logging.getLogger(__name__)
+OUTCOMES = ("success", "not_found", "unavailable", "site_error", "parse_error", "save_error")
+ERROR_OUTCOMES = ("site_error", "parse_error", "save_error")
+MAX_ERROR_DETAILS = 10
 
 
 def catalog_queries() -> list[CatalogQuery]:
@@ -104,6 +113,7 @@ def _finish_log(
 ) -> int:
     row = CollectionLog(
         store_id=store.id,
+        source=store.name,
         started_at=utcnow(),
         finished_at=utcnow(),
         status=status,
@@ -111,6 +121,11 @@ def _finish_log(
         products_updated=updated,
         errors_count=errors,
         error_message=(message or None),
+        checked_count=found + errors,
+        found_count=found,
+        error_count=errors,
+        error_text=(message or None),
+        outcome_counts={},
         is_demo=False,
     )
     db.add(row)
@@ -266,6 +281,154 @@ def collect_prices(db: Session, sources: list[str] | None = None, fetcher=None) 
     return {"sources": report}
 
 
+@dataclass
+class CollectionRun:
+    source: str
+    started_at: datetime
+    finished_at: datetime | None = None
+    status: str = "success"
+    checked_count: int = 0
+    found_count: int = 0
+    error_count: int = 0
+    error_text: str | None = None
+    duration_ms: int = 0
+    outcome_counts: dict[str, int] = field(default_factory=lambda: dict.fromkeys(OUTCOMES, 0))
+    id: int | None = None
+    log_error: str | None = None
+
+
+def _save_product(result: ProductCollection, source: str, session_factory: Callable[[], Session]) -> ProductCollection:
+    if result.status == "success" and result.payload is None:
+        return ProductCollection("parse_error", "partial_data", "Предложение не содержит данных")
+    if result.status not in {"success", "unavailable"} or result.payload is None:
+        return result
+    if not isinstance(result.payload, dict):
+        return ProductCollection("parse_error", "invalid_offer", "Предложение не прошло проверку")
+    payload = {**result.payload, "store": source}
+    try:
+        with session_factory() as db, db.begin():
+            if result.status == "unavailable":
+                mark_offer_unavailable(db, payload)
+            else:
+                upsert_offer(db, payload, preserve_missing_fields=True)
+    except DataValidationError:
+        return ProductCollection("parse_error", "invalid_offer", "Предложение не прошло проверку")
+    except SQLAlchemyError:
+        logger.exception("ошибка сохранения предложения источника %s", source)
+        return ProductCollection("save_error", "database_error", "Не удалось сохранить данные товара в БД")
+    except Exception:
+        logger.exception("непредвиденная ошибка сохранения предложения источника %s", source)
+        return ProductCollection("save_error", "save_failure", "Не удалось сохранить данные товара")
+    return result
+
+
+def _persist_run(run: CollectionRun, session_factory: Callable[[], Session]) -> None:
+    try:
+        with session_factory() as db, db.begin():
+            record = CollectionLog(
+                source=run.source,
+                started_at=run.started_at,
+                finished_at=run.finished_at,
+                status=run.status,
+                products_found=run.found_count,
+                products_updated=0,
+                errors_count=run.error_count,
+                error_message=run.error_text,
+                checked_count=run.checked_count,
+                found_count=run.found_count,
+                error_count=run.error_count,
+                error_text=run.error_text,
+                duration_ms=run.duration_ms,
+                outcome_counts=run.outcome_counts,
+                is_demo=False,
+            )
+            db.add(record)
+            db.flush()
+            record_id = record.id
+        run.id = record_id
+    except Exception:
+        run.log_error = "Не удалось записать журнал сбора в БД"
+        logger.exception(
+            "%s: источник=%s, начало=%s, окончание=%s, статус=%s, проверено=%d, "
+            "найдено=%d, ошибок=%d, длительность_мс=%d, исходы=%s, детали=%s",
+            run.log_error,
+            run.source,
+            run.started_at,
+            run.finished_at,
+            run.status,
+            run.checked_count,
+            run.found_count,
+            run.error_count,
+            run.duration_ms,
+            run.outcome_counts,
+            run.error_text,
+        )
+
+
+def _collect_source(source: CollectionSource, parser: ProductParser, session_factory: Callable[[], Session]) -> CollectionRun:
+    started = monotonic()
+    run = CollectionRun(source=source.name, started_at=utcnow())
+    details: list[str] = []
+    for index, target in enumerate(source.products, start=1):
+        try:
+            observed = parser.collect(source.name, target)
+            if observed.status not in OUTCOMES:
+                raise ValueError(f"Неизвестный исход парсера: {observed.status}")
+        except Exception:
+            logger.exception("ошибка парсера: источник=%s, товар=%d", source.name, index)
+            observed = ProductCollection("parse_error", "parser_failure", "Внутренняя ошибка парсера")
+        result = _save_product(observed, source.name, session_factory)
+        run.checked_count += 1
+        if observed.status == "success" and result.status != "parse_error":
+            run.found_count += 1
+        run.outcome_counts[result.status] += 1
+        if result.status in ERROR_OUTCOMES:
+            run.error_count += 1
+            if len(details) < MAX_ERROR_DETAILS:
+                message = (result.message or result.status)[:500]
+                details.append(f"Товар {index}: {result.code or result.status} — {message}")
+        if observed.abort_source:
+            skipped = len(source.products) - index
+            if skipped:
+                details.append(f"Оставшиеся товары источника пропущены: {skipped}")
+            break
+    if run.error_count:
+        run.status = "failed" if run.error_count == run.checked_count else "partial"
+    if run.error_count > MAX_ERROR_DETAILS:
+        details.append(f"Скрыто сообщений об ошибках: {run.error_count - MAX_ERROR_DETAILS}")
+    run.error_text = "\n".join(details) or None
+    run.finished_at = utcnow()
+    run.duration_ms = round((monotonic() - started) * 1000)
+    _persist_run(run, session_factory)
+    return run
+
+
+def collect_sources(
+    sources: Iterable[CollectionSource],
+    parser: ProductParser,
+    *,
+    session_factory: Callable[[], Session] = SessionLocal,
+) -> list[CollectionRun]:
+    return [_collect_source(source, parser, session_factory) for source in sources]
+
+
+def collect_configured_sources() -> list[CollectionRun]:
+    sources = [
+        CollectionSource(
+            name,
+            tuple(
+                ProductTarget(str(item.url), item.article)
+                if isinstance(item, CollectionProductSettings)
+                else ProductTarget(str(item))
+                for item in products
+            ),
+        )
+        for name, products in get_settings().collection_sources.items()
+    ]
+    with httpx.Client(follow_redirects=True, max_redirects=5) as client:
+        return collect_sources(sources, ProductParser(client))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Сбор публичных цен конкурентов по 14 товарам Ситилинка")
     parser.add_argument(
@@ -274,8 +437,14 @@ def main() -> None:
         help="Ключи через запятую: eldorado, compday. Пусто — рабочие источники и журнал недоступных.",
     )
     args = parser.parse_args()
-    setup_logging(get_settings().log_level)
+    settings = get_settings()
+    setup_logging(settings.log_level)
     ensure_schema()
+    if settings.collection_sources and not args.sources:
+        completed = collect_configured_sources()
+        if not completed:
+            logger.warning("Источники сбора не настроены в COLLECTION_SOURCES")
+        raise SystemExit(int(not completed or any(run.status != "success" or run.log_error for run in completed)))
     db = SessionLocal()
     try:
         if (db.scalar(select(func.count()).select_from(Product)) or 0) == 0:

@@ -3,9 +3,11 @@ from collections import defaultdict
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
+from sqlalchemy.exc import TimeoutError as DatabaseTimeoutError
 from sqlalchemy.orm import Session, selectinload
 
+from app.config import get_settings
 from app.database import get_db
 from app.models import (
     CollectionLog,
@@ -20,8 +22,10 @@ from app.models import (
 from app.schemas import (
     AnalyticsOut,
     AvailabilitySummaryOut,
+    CollectionHistoryOut,
     CollectionLogOut,
     CollectionRunOut,
+    CollectionSourceOut,
     DashboardOut,
     DiscountRowOut,
     HistoryPointOut,
@@ -405,6 +409,57 @@ def run_collection(
         logger.exception("сбор цен не записан")
         raise HTTPException(status_code=500, detail="не удалось сохранить результат сбора") from exc
     return CollectionRunOut.model_validate(result)
+
+
+@router.get("/collection/history", response_model=CollectionHistoryOut, tags=["collection"])
+def collection_history(
+    source: str | None = Query(default=None, min_length=1, max_length=255),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+) -> CollectionHistoryOut:
+    stmt = select(CollectionLog)
+    if source is not None:
+        stmt = stmt.where(CollectionLog.source == source)
+    try:
+        total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+        logs = db.scalars(
+            stmt.order_by(CollectionLog.started_at.desc(), CollectionLog.id.desc()).limit(limit).offset(offset)
+        ).all()
+    except (OperationalError, DatabaseTimeoutError) as exc:
+        logger.exception("не удалось прочитать журнал сбора")
+        raise HTTPException(status_code=503, detail="журнал сбора временно недоступен") from exc
+    return CollectionHistoryOut(
+        items=[CollectionLogOut.model_validate(log) for log in logs],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/collection/sources", response_model=list[CollectionSourceOut], tags=["collection"])
+def collection_source_statuses(db: Session = Depends(get_db)) -> list[CollectionSourceOut]:
+    ranked_runs = select(
+        CollectionLog.id,
+        func.row_number()
+        .over(partition_by=CollectionLog.source, order_by=(CollectionLog.started_at.desc(), CollectionLog.id.desc()))
+        .label("position"),
+    ).subquery()
+    try:
+        logs = db.scalars(
+            select(CollectionLog).join(ranked_runs, ranked_runs.c.id == CollectionLog.id).where(ranked_runs.c.position == 1)
+        ).all()
+    except (OperationalError, DatabaseTimeoutError) as exc:
+        logger.exception("не удалось прочитать статусы источников")
+        raise HTTPException(status_code=503, detail="журнал сбора временно недоступен") from exc
+    latest = {log.source: CollectionLogOut.model_validate(log) for log in logs if log.source}
+    sources = set(get_settings().collection_sources) | set(latest)
+    return [
+        CollectionSourceOut(source=name, status=log.status, last_run=log)
+        if (log := latest.get(name)) is not None
+        else CollectionSourceOut(source=name, status="never_run")
+        for name in sorted(sources)
+    ]
 
 
 @router.get("/collection-logs", response_model=list[CollectionLogOut], tags=["collection"])

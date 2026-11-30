@@ -1,8 +1,19 @@
 """Настройки приложения. Секреты только из окружения или .env."""
 
 from functools import lru_cache
+from typing import Annotated
 
+from pydantic import AnyHttpUrl, BaseModel, Field, PositiveInt, StringConstraints
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class CollectionProductSettings(BaseModel):
+    url: AnyHttpUrl
+    article: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)] | None = None
+
+
+SourceName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+CollectionProducts = Annotated[list[AnyHttpUrl | CollectionProductSettings], Field(min_length=1)]
 
 
 class Settings(BaseSettings):
@@ -21,6 +32,8 @@ class Settings(BaseSettings):
     review_threshold: float = 0.60
     scheduler_enabled: bool = True
     scheduler_interval_minutes: int = 15
+    collection_sources: dict[SourceName, CollectionProducts] = Field(default_factory=dict)
+    collection_interval_minutes: PositiveInt = 15
     seed_on_startup: bool = True
     log_level: str = "INFO"
 

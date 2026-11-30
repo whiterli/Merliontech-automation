@@ -1,6 +1,7 @@
-from datetime import datetime
+from datetime import datetime, timezone
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class StoreOut(BaseModel):
@@ -219,7 +220,8 @@ class CollectionLogOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    store_id: int
+    store_id: int | None = None
+    source: str | None = None
     started_at: datetime
     finished_at: datetime | None = None
     status: str
@@ -227,4 +229,33 @@ class CollectionLogOut(BaseModel):
     products_updated: int
     errors_count: int
     error_message: str | None = None
+    checked_count: int = 0
+    found_count: int = 0
+    error_count: int = 0
+    error_text: str | None = None
+    duration_ms: int | None = None
+    outcome_counts: dict[str, int] = Field(default_factory=dict)
     is_demo: bool = False
+
+    @field_validator("started_at", "finished_at")
+    @classmethod
+    def retain_utc_offset(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
+
+
+CollectionStatus = Literal["success", "partial", "failed"]
+
+
+class CollectionHistoryOut(BaseModel):
+    items: list[CollectionLogOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class CollectionSourceOut(BaseModel):
+    source: str
+    status: CollectionStatus | Literal["never_run"]
+    last_run: CollectionLogOut | None = None

@@ -493,7 +493,7 @@ def _link_match(
     )
 
 
-def upsert_offer(db: Session, payload: dict) -> OfferUpsertResult:
+def upsert_offer(db: Session, payload: dict, *, preserve_missing_fields: bool = False) -> OfferUpsertResult:
     parsed = parse_offer_payload(payload)
     store = get_or_create_store(db, parsed)
     existing = db.scalar(
@@ -520,6 +520,7 @@ def upsert_offer(db: Session, payload: dict) -> OfferUpsertResult:
             created_product=created_product,
             match=match,
             candidate_id=candidate_id,
+            preserve_missing_fields=preserve_missing_fields,
         )
 
     product, created_product, match, candidate_id = choose_product(db, parsed)
@@ -538,7 +539,28 @@ def upsert_offer(db: Session, payload: dict) -> OfferUpsertResult:
         created_product=created_product,
         match=match,
         candidate_id=candidate_id,
+        preserve_missing_fields=preserve_missing_fields,
     )
+
+
+def mark_offer_unavailable(db: Session, payload: dict) -> None:
+    """Меняет только наличие. Цена и история остаются."""
+    _, _, store_key = canonical_store(payload["store"])
+    article = clean_text(payload.get("article"), limit=255)
+    name = clean_text(payload.get("product_name"), limit=500)
+    if article is None:
+        if name is None:
+            return
+        article = _synthetic_article(name, payload.get("brand"), payload.get("model"))
+    existing = db.scalar(
+        select(CompetitorOffer)
+        .join(Store)
+        .where(Store.normalized_name == store_key, CompetitorOffer.external_article == article)
+    )
+    if existing is not None and existing.availability_status != "out_of_stock":
+        existing.availability_status = "out_of_stock"
+        existing.updated_at = utcnow()
+        existing.collected_at = utcnow()
 
 
 def _save_offer(
@@ -551,6 +573,7 @@ def _save_offer(
     created_product: bool,
     match: MatchResult | None,
     candidate_id: int | None,
+    preserve_missing_fields: bool = False,
 ) -> OfferUpsertResult:
     if store.is_own:
         product.origin = "citilink"
@@ -580,6 +603,17 @@ def _save_offer(
         _record_history(db, existing)
         price_changed = True
     else:
+        if preserve_missing_fields:
+            if parsed.old_price is None:
+                parsed.old_price = existing.old_price
+                if parsed.discount is None:
+                    parsed.discount = (
+                        _resolve_discount(parsed.current_price, parsed.old_price, None)
+                        if not _same_money(existing.current_price, parsed.current_price)
+                        else existing.discount
+                    )
+            if parsed.promotion is None:
+                parsed.promotion = existing.promotion
         price_changed = not _same_money(existing.current_price, parsed.current_price) or not _same_money(
             existing.old_price, parsed.old_price
         )

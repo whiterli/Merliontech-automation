@@ -300,10 +300,12 @@ class CollectionLog(Base):
         ),
         CheckConstraint("products_found >= 0 AND products_updated >= 0 AND errors_count >= 0", name="ck_collection_logs_counts"),
         Index("ix_collection_logs_store_started", "store_id", "started_at"),
+        Index("ix_collection_logs_source_started_at", "source", "started_at"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id", ondelete="RESTRICT"), index=True)
+    store_id: Mapped[int | None] = mapped_column(ForeignKey("stores.id", ondelete="RESTRICT"), index=True)
+    source: Mapped[str | None] = mapped_column(String(255), index=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(String(32), default="running")
@@ -311,8 +313,14 @@ class CollectionLog(Base):
     products_updated: Mapped[int] = mapped_column(Integer, default=0)
     errors_count: Mapped[int] = mapped_column(Integer, default=0)
     error_message: Mapped[str | None] = mapped_column(Text)
+    checked_count: Mapped[int] = mapped_column(Integer, default=0)
+    found_count: Mapped[int] = mapped_column(Integer, default=0)
+    error_count: Mapped[int] = mapped_column(Integer, default=0)
+    error_text: Mapped[str | None] = mapped_column(Text)
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    outcome_counts: Mapped[dict] = mapped_column(json_document(), default=dict)
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
-    store: Mapped[Store] = relationship(back_populates="collection_logs")
+    store: Mapped[Store | None] = relationship(back_populates="collection_logs")
 
 
 class User(Base):
