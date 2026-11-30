@@ -1,0 +1,34 @@
+"""Настройки приложения. Секреты только из окружения или .env."""
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    database_url: str = "sqlite:///./price_monitor.db"
+    cors_origins: str = (
+        "http://localhost:3000,"
+        "http://localhost:5173,"
+        "http://127.0.0.1:3000,"
+        "http://127.0.0.1:5173,"
+        "http://localhost:8080,"
+        "http://localhost:4173"
+    )
+    auto_match_threshold: float = 0.85
+    review_threshold: float = 0.60
+    scheduler_enabled: bool = True
+    scheduler_interval_minutes: int = 15
+    seed_on_startup: bool = True
+    log_level: str = "INFO"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [item.strip() for item in self.cors_origins.split(",") if item.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

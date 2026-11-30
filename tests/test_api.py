@@ -1,0 +1,133 @@
+from app.services.seed import load_citilink_payloads, seed_citilink
+from app.database import SessionLocal
+from app.models import CompetitorOffer, PriceHistory, Product
+
+
+OFFER = {
+    "product_name": "Смартфон Apple iPhone 15 128GB Black",
+    "brand": "Apple",
+    "model": "iPhone 15 128GB",
+    "article": "APL-IP15-128-BLK",
+    "store": "Wildberries",
+    "current_price": "78 990",
+    "old_price": "89 990",
+    "discount": 16.67,
+    "availability": True,
+    "promotion": "Скидка",
+    "specifications": {"память": "128 ГБ"},
+}
+
+
+def test_seed_has_14_citilink_products():
+    assert len(load_citilink_payloads()) == 14
+
+
+def test_seed_writes_products_offers_and_history(client):
+    db = SessionLocal()
+    try:
+        created = seed_citilink(db)
+        db.commit()
+        assert created == 14
+        assert db.query(Product).count() == 14
+        assert db.query(CompetitorOffer).count() == 14
+        assert db.query(PriceHistory).count() == 14 * 3
+    finally:
+        db.close()
+
+    response = client.get("/api/products")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 14
+    assert len(body["items"]) == 14
+
+
+def test_invalid_price_is_not_stored(client):
+    response = client.post("/api/offers", json={**OFFER, "current_price": 0, "store": "Ozon"})
+    assert response.status_code == 422
+    assert client.get("/api/products").json()["total"] == 0
+
+
+def test_parser_offer_matches_by_article_and_keeps_history(client):
+    db = SessionLocal()
+    try:
+        seed_citilink(db)
+        db.commit()
+    finally:
+        db.close()
+
+    created = client.post("/api/offers", json=OFFER)
+    assert created.status_code == 200
+    body = created.json()
+    assert body["match_status"] == "matched"
+    assert body["created_product"] is False
+
+    offers = client.get(f"/api/products/{body['product_id']}/offers")
+    assert offers.status_code == 200
+    assert len(offers.json()) == 2
+    prices = {item["store"]["name"]: item["current_price"] for item in offers.json()}
+    assert prices["Wildberries"] == 78990
+    assert prices["Ситилинк"] == 79990
+
+    updated = client.post("/api/offers", json={**OFFER, "current_price": 76990, "old_price": 89990})
+    assert updated.status_code == 200
+    assert updated.json()["price_changed"] is True
+
+    history = client.get(f"/api/products/{body['product_id']}/history").json()
+    wb_points = [item["price"] for item in history if item["store_name"] == "Wildberries"]
+    assert wb_points == [78990, 76990]
+
+    dashboard = client.get(f"/api/dashboard/{body['product_id']}")
+    assert dashboard.status_code == 200
+    analytics = dashboard.json()["analytics"]
+    assert analytics["offers_count"] == 2
+    assert analytics["min_price"] == 76990
+    assert analytics["best_store"] == "Wildberries"
+
+
+def test_different_models_stay_separate(client):
+    first = client.post(
+        "/api/offers",
+        json={
+            "product_name": "Смартфон Samsung Galaxy S24",
+            "brand": "Samsung",
+            "model": "Galaxy S24",
+            "article": "SM-S921",
+            "store": "Ozon",
+            "current_price": 69990,
+            "availability": True,
+            "specifications": {},
+        },
+    )
+    second = client.post(
+        "/api/offers",
+        json={
+            "product_name": "Смартфон Samsung Galaxy S24 Ultra",
+            "brand": "Samsung",
+            "model": "Galaxy S24 Ultra",
+            "article": "SM-S928",
+            "store": "Ozon",
+            "current_price": 109990,
+            "availability": True,
+            "specifications": {},
+        },
+    )
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.json()["product_id"] != second.json()["product_id"]
+    assert client.get("/api/products").json()["total"] == 2
+
+
+def test_search_and_stores(client):
+    db = SessionLocal()
+    try:
+        seed_citilink(db)
+        db.commit()
+    finally:
+        db.close()
+    found = client.get("/api/products", params={"q": "iphone"})
+    assert found.status_code == 200
+    assert found.json()["total"] == 1
+    stores = client.get("/api/stores")
+    assert stores.status_code == 200
+    assert stores.json()[0]["name"] == "Ситилинк"
+    assert client.get("/health").json()["status"] == "ok"
