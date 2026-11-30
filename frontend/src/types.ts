@@ -8,11 +8,12 @@ export interface Product {
   article: string | null;
   category: string | null;
   specifications: Record<string, unknown>;
+  is_demo: boolean;
   offers_count: number;
   min_price: number | null;
   max_discount: number | null;
 }
-export interface ProductList { items: Product[]; total: number; limit: number; offset: number }
+export interface ProductList { items: Product[]; total: number; limit: number; offset: number; prices_are_demonstrative: boolean }
 export interface Offer {
   id: number;
   product_id: number;
@@ -23,6 +24,8 @@ export interface Offer {
   discount: number | null;
   availability: boolean | null;
   promotion: string | null;
+  product_url: string | null;
+  is_demo: boolean;
   updated_at: string;
 }
 export interface HistoryPoint {
@@ -55,4 +58,38 @@ export interface CatalogData {
   stores: Store[];
   offers: Offer[];
   history: HistoryPoint[];
+  demonstrative: boolean;
 }
+// Mirrors the collection schemas in app/schemas.py at the repository root.
+export interface CollectionLog {
+  id: number;
+  store_id: number | null;
+  source: string | null;
+  started_at: string;
+  finished_at: string | null;
+  status: string;
+  products_found: number;
+  products_updated: number;
+  errors_count: number;
+  error_message: string | null;
+  duration_ms: number | null;
+  is_demo: boolean;
+}
+export interface CollectionHistory { items: CollectionLog[]; total: number; limit: number; offset: number }
+export interface CollectionSource { source: string; status: 'success' | 'partial' | 'failed' | 'never_run'; last_run: CollectionLog | null }
+export interface CollectedOffer { query_article: string | null; product_name: string; article: string; price: number; url: string | null; offer_id: number; product_id: number; created_offer: boolean; match_status: string }
+export interface SourceRun {
+  key: string;
+  store: string;
+  status: string;
+  products_requested: number;
+  products_found: number;
+  offers_saved: number;
+  offers_updated: number;
+  not_found: string[];
+  errors: string[];
+  limitation: string | null;
+  log_id: number | null;
+  offers: CollectedOffer[];
+}
+export interface CollectionRun { sources: SourceRun[] }

@@ -1,7 +1,9 @@
 import axios from 'axios';
-import type { Product, ProductList, Offer, HistoryPoint, Store, Dashboard } from './types';
+import type { Product, ProductList, Offer, HistoryPoint, Store, Dashboard, CollectionHistory, CollectionRun, CollectionSource } from './types';
 
 export const apiUrl = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
+// Демонстрационный режим включается только явным VITE_DEMO_MODE=true.
+// При любой ошибке API реальные данные НЕ подменяются демонстрационными.
 export const demoMode = import.meta.env.VITE_DEMO_MODE === 'true';
 export const dataLabel = demoMode
   ? 'Демонстрационный режим · Данные из учебных витрин'
@@ -11,12 +13,14 @@ const get = async <T>(path: string, signal: AbortSignal, params?: object) =>
   (await http.get<T>(path, { signal, params })).data;
 
 export const api = {
-  async products(signal: AbortSignal) {
+  async products(signal: AbortSignal): Promise<{ items: Product[]; demonstrative: boolean }> {
     const items: Product[] = [];
+    let demonstrative = false;
     while (true) {
       const page = await get<ProductList>('/api/products', signal, { limit: 200, offset: items.length });
+      demonstrative = page.prices_are_demonstrative;
       items.push(...page.items);
-      if (!page.items.length || items.length >= page.total) return items;
+      if (!page.items.length || items.length >= page.total) return { items, demonstrative };
     }
   },
   product: (id: number, signal: AbortSignal) => get<Product>(`/api/products/${id}`, signal),
@@ -24,6 +28,12 @@ export const api = {
   history: (id: number, signal: AbortSignal) => get<HistoryPoint[]>(`/api/products/${id}/history`, signal),
   stores: (signal: AbortSignal) => get<Store[]>('/api/stores', signal),
   dashboard: (id: number, signal: AbortSignal) => get<Dashboard>(`/api/dashboard/${id}`, signal),
+  collectionSources: (signal: AbortSignal) => get<CollectionSource[]>('/api/collection/sources', signal),
+  collectionHistory: (signal: AbortSignal, limit = 50) => get<CollectionHistory>('/api/collection/history', signal, { limit }),
+  // Ручной запуск сбора: парсеры ходят на живые витрины, поэтому таймаут больше.
+  async runCollection() {
+    return (await http.post<CollectionRun>('/api/collection/run', null, { timeout: 600000 })).data;
+  },
 };
 
 export function errorText(error: unknown) {

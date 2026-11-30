@@ -3,19 +3,25 @@ import type { CatalogData, Dashboard, Offer } from './types';
 
 async function demo(): Promise<CatalogData> {
   const data = (await import('./demo-data.json')).default;
-  return data;
+  // Учебные витрины всегда помечаются как демонстрационные и не имеют исходных страниц.
+  return {
+    ...data,
+    products: data.products.map(product => ({ ...product, is_demo: true })),
+    offers: data.offers.map(offer => ({ ...offer, product_url: null, is_demo: true })),
+    demonstrative: true,
+  };
 }
 
 export async function loadCatalog(signal: AbortSignal): Promise<CatalogData> {
   if (demoMode) return demo();
-  const [products, stores] = await Promise.all([api.products(signal), api.stores(signal)]);
+  const [catalog, stores] = await Promise.all([api.products(signal), api.stores(signal)]);
   const items: Dashboard[] = [];
   // Keep the per-product requests bounded even when the backend catalog grows.
-  for (let offset = 0; offset < products.length; offset += 6) {
-    const group = products.slice(offset, offset + 6);
+  for (let offset = 0; offset < catalog.items.length; offset += 6) {
+    const group = catalog.items.slice(offset, offset + 6);
     items.push(...await Promise.all(group.map(product => api.dashboard(product.id, signal))));
   }
-  return { products, stores, offers: items.flatMap(item => item.offers), history: items.flatMap(item => item.history) };
+  return { products: catalog.items, stores, offers: items.flatMap(item => item.offers), history: items.flatMap(item => item.history), demonstrative: catalog.demonstrative };
 }
 
 export async function loadProduct(id: number, signal: AbortSignal) {

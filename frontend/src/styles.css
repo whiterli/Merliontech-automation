@@ -129,6 +129,18 @@ td.conditions { min-width: 160px; max-width: 340px; color: #4d4d4d; }
 .icon-link, .icon-button { display: inline-grid; width: 34px; height: 34px; place-items: center; color: #2d6bff; border-radius: 10px; background: transparent; border: 0; }
 .icon-link:hover, .icon-button:hover { background: #e8f0ff; }
 
+.status-pill { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 13px; font-weight: 750; }
+.status-pill i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.status-pill.ok { color: #14804a; }
+.status-pill.warn { color: #b36a00; }
+.status-pill.bad { color: #d32029; }
+.status-pill.never { color: #808080; }
+.demo-pill { margin-left: 8px; font-size: 11px; border: 1px solid #d9d9d9; border-radius: 8px; padding: 1px 6px; }
+.log-note { display: block; }
+.source-status-list { list-style: none; margin: 0; padding: 4px 20px 18px; display: grid; gap: 10px; }
+.source-status-list li { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; }
+.source-status-list li > span:last-child { color: #808080; font-size: 13px; }
+
 .specs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 8px 20px 18px; gap: 16px; }
 .specs dt { color: #999; font-size: 12px; margin-bottom: 4px; }
 .specs dd { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }

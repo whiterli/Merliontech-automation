@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ArrowDown, ArrowUp, Database, RefreshCw, AlertCircle, PackageSearch, Star } from 'lucide-react';
+import { ArrowDown, ArrowUp, Database, ExternalLink, RefreshCw, AlertCircle, PackageSearch, Star } from 'lucide-react';
 import { formatDate, money, percent, timestamp } from './data';
 import type { CatalogData, HistoryPoint, Offer, Product } from './types';
 
@@ -36,17 +36,31 @@ export function Availability({ value }: { value: boolean | null }) {
   return <span className={`pill ${value === true ? 'green' : value === false ? 'muted' : 'neutral'}`}><i />{value === true ? 'В наличии' : value === false ? 'Нет в наличии' : 'Неизвестно'}</span>;
 }
 
+const statusMeta: Record<string, { label: string; className: string }> = {
+  success: { label: 'Успешно', className: 'ok' },
+  partial: { label: 'Частично', className: 'warn' },
+  failed: { label: 'Ошибка', className: 'bad' },
+  never_run: { label: 'Не запускался', className: 'never' },
+};
+
+export function StatusPill({ status }: { status: string }) {
+  const meta = statusMeta[status] ?? { label: status, className: 'never' };
+  return <span className={`status-pill ${meta.className}`}><i />{meta.label}</span>;
+}
+
 export function OffersTable({ offers, highlight = true }: { offers: Offer[]; highlight?: boolean }) {
   const eligible = offers.filter(offer => offer.availability === true);
   const best = (eligible.length ? eligible : offers.filter(offer => offer.availability == null))
     .reduce<Offer | undefined>((lowest, offer) => !lowest || offer.current_price < lowest.current_price ? offer : lowest, undefined);
   if (!offers.length) return <Empty title="Нет предложений конкурентов" detail="Они появятся после загрузки и сопоставления карточек." />;
-  return <div className="table-wrap"><table><thead><tr><th scope="col">Магазин</th><th scope="col">Текущая цена</th><th scope="col">Цена до скидки</th><th scope="col">Скидка</th><th scope="col">Наличие</th><th scope="col">Условия акции</th></tr></thead>
+  return <div className="table-wrap"><table><thead><tr><th scope="col">Магазин</th><th scope="col">Текущая цена</th><th scope="col">Цена до скидки</th><th scope="col">Скидка</th><th scope="col">Наличие</th><th scope="col">Условия акции</th><th scope="col">Обновлено</th><th scope="col"><span className="sr-only">Страница предложения</span></th></tr></thead>
     <tbody>{offers.map(offer => <tr key={offer.id} className={highlight && offer.id === best?.id ? 'best-row' : undefined}>
-      <td><strong>{offer.store.name}</strong><span className="row-secondary">Арт. {offer.external_article}</span>{highlight && offer.id === best?.id && <span className="best-tag"><Star size={13} />{offer.availability ? 'Лучшая в наличии' : 'Минимальная цена'}</span>}</td>
+      <td><strong>{offer.store.name}</strong>{offer.is_demo && <span className="pill muted demo-pill">Демо</span>}<span className="row-secondary">Арт. {offer.external_article}</span>{highlight && offer.id === best?.id && <span className="best-tag"><Star size={13} />{offer.availability ? 'Лучшая в наличии' : 'Минимальная цена'}</span>}</td>
       <td><strong className="nowrap">{money(offer.current_price)}</strong></td><td>{money(offer.old_price)}</td>
       <td>{offer.discount != null && offer.discount > 0 ? <span className="pill green">−{percent(offer.discount)}</span> : '—'}</td>
       <td><Availability value={offer.availability} /></td><td className="conditions">{offer.promotion || '—'}</td>
+      <td className="nowrap">{formatDate(offer.updated_at)}</td>
+      <td>{offer.product_url ? <a className="icon-link" href={offer.product_url} target="_blank" rel="noreferrer" aria-label={`Открыть страницу предложения в магазине ${offer.store.name}`} title="Открыть страницу предложения"><ExternalLink size={17} /></a> : '—'}</td>
     </tr>)}</tbody>
   </table></div>;
 }

@@ -1,14 +1,34 @@
 import { useCallback, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, BarChart3, Boxes, ExternalLink, Package, PackageMinus, Search, Store as StoreIcon, Tag } from 'lucide-react';
 import type { CatalogData, Offer, Product } from './types';
-import { apiUrl, demoMode } from './api';
+import { api, apiUrl, demoMode } from './api';
 import { cheapest, filterHistory, formatDate, isCompetitor, loadProduct, money, percent, sortedUnique, timestamp } from './data';
 import { DashboardCharts, PriceHistory } from './charts';
-import { Changes, Empty, OffersTable, Panel, Pending, Problem, ProductSelect, Select } from './ui';
+import { Changes, Empty, OffersTable, Panel, Pending, Problem, ProductSelect, Select, StatusPill } from './ui';
 import { useData } from './useData';
 
 export function Title({ title, description, action }: { title: string; description?: string; action?: ReactNode }) {
   return <div className="page-head"><div><h1>{title}</h1>{description && <p>{description}</p>}</div>{action}</div>;
+}
+
+function CollectionSummary() {
+  const request = useCallback(
+    (signal: AbortSignal) => demoMode ? Promise.resolve([]) : api.collectionSources(signal), []);
+  const result = useData(request, 'collection-sources');
+  if (demoMode) return null;
+  const latest = result.status === 'success'
+    ? result.data.reduce<string | undefined>((value, item) => item.last_run && (!value || timestamp(item.last_run.started_at) > timestamp(value)) ? item.last_run.started_at : value, undefined)
+    : undefined;
+  return <Panel title="Последний сбор данных" description={latest ? `Завершён ${formatDate(latest)} МСК` : 'Запусков пока не было'}
+    action={<a className="button secondary" href="#/collection">Подробнее <ArrowRight size={16} /></a>}>
+    {result.status === 'loading' ? <Pending /> :
+      result.status === 'error' ? <Empty title="Статус сбора недоступен" detail={result.error} /> :
+        !result.data.length ? <Empty title="Источники не настроены" /> :
+          <ul className="source-status-list">{result.data.map(item => <li key={item.source}>
+            <strong>{item.source}</strong><StatusPill status={item.status} />
+            <span>{item.last_run ? `Найдено товаров: ${item.last_run.products_found} · ошибок: ${item.last_run.errors_count}` : 'Сбор ещё не запускался'}</span>
+          </li>)}</ul>}
+  </Panel>;
 }
 
 export function Overview({ data }: { data: CatalogData }) {
@@ -28,6 +48,7 @@ export function Overview({ data }: { data: CatalogData }) {
     <div className="metrics">{cards.map(({ label, value, icon: Icon, tone, context }) => <section className="metric panel" key={label}>
       <div className={`metric-icon ${tone}`}><Icon size={19} strokeWidth={1.9} /></div><div className="metric-label">{label}</div><strong className="metric-value">{value}</strong><div className="metric-context">{context}</div>
     </section>)}</div>
+    <CollectionSummary />
     <DashboardCharts offers={data.offers} history={data.history} />
     <Changes data={data} />
   </>;
@@ -159,7 +180,7 @@ export function Promotions({ data }: { data: CatalogData }) {
         <Select label="Размер скидки" value={minimum} change={setMinimum}><option value="0">Любой</option>{[5, 10, 20, 30].map(value => <option key={value} value={value}>От {value}%</option>)}</Select>
       </div>
       {!rows.length ? <Empty title="Акции не найдены" detail="Попробуйте изменить фильтры." /> : <div className="table-wrap"><table><thead><tr><th>Товар</th><th>Магазин</th><th>Цена до скидки</th><th>Текущая цена</th><th>Скидка</th><th>Условия</th></tr></thead>
-        <tbody>{rows.map(offer => <tr key={offer.id}><td><a className="product-link" href={`#/products/${offer.product_id}`}>{titles.get(offer.product_id)}</a></td><td>{offer.store.name}</td><td>{money(offer.old_price)}</td><td><strong>{money(offer.current_price)}</strong></td><td>{offer.discount != null && offer.discount > 0 ? <span className="pill green">−{percent(offer.discount)}</span> : '—'}</td><td className="conditions">{offer.promotion || '—'}</td></tr>)}</tbody>
+        <tbody>{rows.map(offer => <tr key={offer.id}><td><a className="product-link" href={`#/products/${offer.product_id}`}>{titles.get(offer.product_id)}</a></td><td>{offer.store.name}{offer.is_demo && <span className="pill muted demo-pill">Демо</span>}</td><td>{money(offer.old_price)}</td><td><strong>{money(offer.current_price)}</strong></td><td>{offer.discount != null && offer.discount > 0 ? <span className="pill green">−{percent(offer.discount)}</span> : '—'}</td><td className="conditions">{offer.promotion || '—'}</td></tr>)}</tbody>
       </table></div>}
     </Panel>
   </>;
