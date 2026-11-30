@@ -1,0 +1,679 @@
+{
+  "products": [
+    {
+      "id": 1,
+      "name": "Ноутбук ASUS Vivobook Go 15 E1504TA-BQ403",
+      "brand": "ASUS",
+      "model": "E1504TA-BQ403",
+      "article": null,
+      "category": "Ноутбуки",
+      "specifications": {
+        "По каталогу Ситилинка": "15.6\", IPS, Intel N150 0.8 ГГц, 4-ядерный, 8 ГБ LPDDR5, 256 ГБ SSD, Intel Graphics, без операционной системы, серебристый"
+      },
+      "offers_count": 1,
+      "min_price": 34990,
+      "max_discount": 12.5031
+    },
+    {
+      "id": 2,
+      "name": "Ноутбук Huawei MateBook D 16 MCLG-X",
+      "brand": "Huawei",
+      "model": "MCLG-X",
+      "article": null,
+      "category": "Ноутбуки",
+      "specifications": {
+        "По каталогу Ситилинка": "16\", 2024, IPS, Intel Core i7 13700H 2.4 ГГц, 14-ядерный, 16 ГБ LPDDR4x, 1 ТБ SSD, Intel Iris Xe Graphics, без операционной системы, серый космос"
+      },
+      "offers_count": 1,
+      "min_price": 72990,
+      "max_discount": 8.7511
+    },
+    {
+      "id": 3,
+      "name": "Ноутбук Acer Aspire Go AG14-I71M-53GM",
+      "brand": "Acer",
+      "model": "AG14-I71M-53GM",
+      "article": null,
+      "category": "Ноутбуки",
+      "specifications": {
+        "По каталогу Ситилинка": "14\", IPS, Intel Core Ultra 5 125H 1.2 ГГц, 14-ядерный, 16 ГБ LPDDR5x, 512 ГБ SSD, Intel Arc, без операционной системы, серый"
+      },
+      "offers_count": 1,
+      "min_price": 62990,
+      "max_discount": 10.0014
+    },
+    {
+      "id": 4,
+      "name": "Смартфон Apple iPhone 18 Pro 1Tb",
+      "brand": "Apple",
+      "model": "iPhone 18 Pro",
+      "article": null,
+      "category": "Смартфоны",
+      "specifications": {
+        "По каталогу Ситилинка": "6.3\", OLED, 120 Гц, nano SIM + eSIM, бургунди"
+      },
+      "offers_count": 1,
+      "min_price": 159990,
+      "max_discount": 11.1117
+    },
+    {
+      "id": 5,
+      "name": "Смартфон Samsung Galaxy S26 Ultra 12/256Gb",
+      "brand": "Samsung",
+      "model": "S26 Ultra",
+      "article": null,
+      "category": "Смартфоны",
+      "specifications": {
+        "По каталогу Ситилинка": "6.9\", AMOLED, 120 Гц, 5000 мАч, 2 nano SIM + 2 eSIM, чёрный"
+      },
+      "offers_count": 1,
+      "min_price": 124990,
+      "max_discount": 10.7151
+    },
+    {
+      "id": 6,
+      "name": "Смартфон TECNO Camon 50 12/256Gb",
+      "brand": "TECNO",
+      "model": "Camon 50",
+      "article": null,
+      "category": "Смартфоны",
+      "specifications": {
+        "По каталогу Ситилинка": "6.78\", AMOLED, 144 Гц, 6500 мАч, 2 nano SIM, чёрный"
+      },
+      "offers_count": 1,
+      "min_price": 36990,
+      "max_discount": 15.9127
+    },
+    {
+      "id": 7,
+      "name": "Внешний жёсткий диск HDD Toshiba Canvio Basics HDTB510EK3AA",
+      "brand": "Toshiba",
+      "model": "HDTB510EK3AA",
+      "article": null,
+      "category": "Внешние накопители",
+      "specifications": {
+        "По каталогу Ситилинка": "1 ТБ, USB 3.0, чёрный"
+      },
+      "offers_count": 1,
+      "min_price": 8490,
+      "max_discount": 15.0
+    },
+    {
+      "id": 8,
+      "name": "Внешний жёсткий диск HDD Seagate Expansion Portable STKM5000400",
+      "brand": "Seagate",
+      "model": "STKM5000400",
+      "article": null,
+      "category": "Внешние накопители",
+      "specifications": {
+        "По каталогу Ситилинка": "5 ТБ, USB 3.0, чёрный"
+      },
+      "offers_count": 1,
+      "min_price": 18850,
+      "max_discount": 18.0
+    },
+    {
+      "id": 9,
+      "name": "Мышь беспроводная Logitech M240 Silent",
+      "brand": "Logitech",
+      "model": "M240",
+      "article": null,
+      "category": "Компьютерные мыши",
+      "specifications": {
+        "По каталогу Ситилинка": "Bluetooth, оптическая, 4000 dpi, графитовая"
+      },
+      "offers_count": 1,
+      "min_price": 2190,
+      "max_discount": 19.0
+    },
+    {
+      "id": 10,
+      "name": "Мышь беспроводная Genius NX-9000BT V2",
+      "brand": "Genius",
+      "model": "NX-9000BT V2",
+      "article": null,
+      "category": "Компьютерные мыши",
+      "specifications": {
+        "По каталогу Ситилинка": "Bluetooth, оптическая, 1600 dpi, графитовая и чёрная"
+      },
+      "offers_count": 1,
+      "min_price": 1590,
+      "max_discount": null
+    },
+    {
+      "id": 11,
+      "name": "Мышь беспроводная HYPERX Pulsefire Fuse",
+      "brand": "HYPERX",
+      "model": "Pulsefire Fuse",
+      "article": null,
+      "category": "Компьютерные мыши",
+      "specifications": {
+        "По каталогу Ситилинка": "игровая, Bluetooth, оптическая, USB, 12000 dpi, чёрная"
+      },
+      "offers_count": 1,
+      "min_price": 4490,
+      "max_discount": 15.0
+    },
+    {
+      "id": 12,
+      "name": "Клавиатура NUPHY AIR75-TW1-F",
+      "brand": "NUPHY",
+      "model": "AIR75-TW1-F",
+      "article": null,
+      "category": "Клавиатуры",
+      "specifications": {
+        "По каталогу Ситилинка": "беспроводная, USB, Bluetooth/радиоканал, механическая, чёрная/серая"
+      },
+      "offers_count": 1,
+      "min_price": 11990,
+      "max_discount": 20.0
+    },
+    {
+      "id": 13,
+      "name": "Клавиатура A4TECH Bloody MS98 PLUS",
+      "brand": "A4TECH",
+      "model": "MS98 PLUS",
+      "article": null,
+      "category": "Клавиатуры",
+      "specifications": {
+        "По каталогу Ситилинка": "проводная, USB, механическая, магнитная, заводское нанесение кириллицы, чёрная/серая"
+      },
+      "offers_count": 1,
+      "min_price": 7490,
+      "max_discount": 17.0
+    },
+    {
+      "id": 14,
+      "name": "Клавиатура A4TECH Bloody S98 Naraka",
+      "brand": "A4TECH",
+      "model": "S98 Naraka",
+      "article": null,
+      "category": "Клавиатуры",
+      "specifications": {
+        "По каталогу Ситилинка": "проводная, USB, механическая, чёрная/красная"
+      },
+      "offers_count": 1,
+      "min_price": 5990,
+      "max_discount": 20.0
+    }
+  ],
+  "stores": [
+    {
+      "id": 1,
+      "name": "BYTEHARBOR",
+      "website": null
+    },
+    {
+      "id": 2,
+      "name": "TAKTIL // LAB",
+      "website": null
+    },
+    {
+      "id": 3,
+      "name": "INPUT//LAB",
+      "website": null
+    },
+    {
+      "id": 4,
+      "name": "HYPERPOCKET",
+      "website": null
+    },
+    {
+      "id": 5,
+      "name": "ТехноМаркет",
+      "website": null
+    }
+  ],
+  "offers": [
+    {
+      "id": 64,
+      "product_id": 1,
+      "store": {
+        "id": 5,
+        "name": "ТехноМаркет",
+        "website": null
+      },
+      "external_article": "1",
+      "current_price": 34990,
+      "old_price": 39990,
+      "discount": 12.5031,
+      "availability": null,
+      "promotion": "Специальная цена · Прямая скидка 5 000 ₽ от обычной цены. Действует на витрине без дополнительных условий.",
+      "updated_at": "2026-11-30T11:29:47.537+00:00"
+    },
+    {
+      "id": 65,
+      "product_id": 2,
+      "store": {
+        "id": 5,
+        "name": "ТехноМаркет",
+        "website": null
+      },
+      "external_article": "2",
+      "current_price": 72990,
+      "old_price": 79990,
+      "discount": 8.7511,
+      "availability": null,
+      "promotion": "Trade-in: выгода до 7 000 ₽ · Trade-in · Сдайте свой старый ноутбук и получите дополнительную выгоду 7 000 ₽ при покупке MateBook D 16. Оценка устройства производится по условиям программы Trade-in.",
+      "updated_at": "2026-11-30T11:29:47.537+00:00"
+    },
+    {
+      "id": 66,
+      "product_id": 3,
+      "store": {
+        "id": 5,
+        "name": "ТехноМаркет",
+        "website": null
+      },
+      "external_article": "3",
+      "current_price": 62990,
+      "old_price": 69990,
+      "discount": 10.0014,
+      "availability": null,
+      "promotion": "Промокод ACER5 · Промокод · Примените промокод ACER5 при оформлении и получите дополнительную скидку 5 000 ₽. Скидка по промокоду не суммируется с другими акциями.",
+      "updated_at": "2026-11-30T11:29:47.538+00:00"
+    },
+    {
+      "id": 56,
+      "product_id": 4,
+      "store": {
+        "id": 4,
+        "name": "HYPERPOCKET",
+        "website": null
+      },
+      "external_article": "iphone-18-pro",
+      "current_price": 159990,
+      "old_price": 179990,
+      "discount": 11.1117,
+      "availability": null,
+      "promotion": "Королевский выбор · Специальная цена + подарок: чехол MagSafe Burgundy Velvet и защитное стекло",
+      "updated_at": "2026-11-30T11:29:47.527+00:00"
+    },
+    {
+      "id": 57,
+      "product_id": 5,
+      "store": {
+        "id": 4,
+        "name": "HYPERPOCKET",
+        "website": null
+      },
+      "external_article": "galaxy-s26-ultra",
+      "current_price": 124990,
+      "old_price": 139990,
+      "discount": 10.7151,
+      "availability": null,
+      "promotion": "Мощь без компромиссов · Скидка 15 000 ₽ + бонус: быстрый адаптер 60 Вт и 5 000 бонусов на аксессуары",
+      "updated_at": "2026-11-30T11:29:47.528+00:00"
+    },
+    {
+      "id": 58,
+      "product_id": 6,
+      "store": {
+        "id": 4,
+        "name": "HYPERPOCKET",
+        "website": null
+      },
+      "external_article": "tecno-camon-50",
+      "current_price": 36990,
+      "old_price": 43990,
+      "discount": 15.9127,
+      "availability": null,
+      "promotion": "Максимум возможностей · Специальная цена + комплект аксессуаров: защитное стекло, чехол и кабель 45 Вт",
+      "updated_at": "2026-11-30T11:29:47.528+00:00"
+    },
+    {
+      "id": 38,
+      "product_id": 7,
+      "store": {
+        "id": 1,
+        "name": "BYTEHARBOR",
+        "website": null
+      },
+      "external_article": "unit-toshiba",
+      "current_price": 8490,
+      "old_price": 9990,
+      "discount": 15.0,
+      "availability": null,
+      "promotion": "Акция: «Архив под защитой» · Скидка на чехол для переноски · Бесплатный набор для организации резервного копирования (демонстрационное предложение)",
+      "updated_at": "2026-11-30T11:29:47.497+00:00"
+    },
+    {
+      "id": 39,
+      "product_id": 8,
+      "store": {
+        "id": 1,
+        "name": "BYTEHARBOR",
+        "website": null
+      },
+      "external_article": "unit-seagate",
+      "current_price": 18850,
+      "old_price": 22990,
+      "discount": 18.0,
+      "availability": null,
+      "promotion": "Акция: «Большой архив» · Специальная цена на внешний жёсткий диск · Бонусный сертификат на следующую покупку аксессуаров",
+      "updated_at": "2026-11-30T11:29:47.498+00:00"
+    },
+    {
+      "id": 48,
+      "product_id": 9,
+      "store": {
+        "id": 3,
+        "name": "INPUT//LAB",
+        "website": null
+      },
+      "external_article": "1",
+      "current_price": 2190,
+      "old_price": 2690,
+      "discount": 19.0,
+      "availability": null,
+      "promotion": "«Тихий офис» · DEMO MISSION 01 · условная скидка на коврик для мыши; · бонус на следующую покупку аксессуаров.",
+      "updated_at": "2026-11-30T11:29:47.515+00:00"
+    },
+    {
+      "id": 49,
+      "product_id": 10,
+      "store": {
+        "id": 3,
+        "name": "INPUT//LAB",
+        "website": null
+      },
+      "external_article": "2",
+      "current_price": 1590,
+      "old_price": null,
+      "discount": null,
+      "availability": null,
+      "promotion": "«Свобода движения» · DEMO MISSION 02 · специальная условная цена на комплект беспроводных аксессуаров; · дополнительный демонстрационный бонус при покупке.",
+      "updated_at": "2026-11-30T11:29:47.515+00:00"
+    },
+    {
+      "id": 50,
+      "product_id": 11,
+      "store": {
+        "id": 3,
+        "name": "INPUT//LAB",
+        "website": null
+      },
+      "external_article": "3",
+      "current_price": 4490,
+      "old_price": 5290,
+      "discount": 15.0,
+      "availability": null,
+      "promotion": "«Играй точнее» · DEMO MISSION 03 · условный игровой коврик; · набор сменных накладок или аксессуаров для игровой зоны.",
+      "updated_at": "2026-11-30T11:29:47.515+00:00"
+    },
+    {
+      "id": 40,
+      "product_id": 12,
+      "store": {
+        "id": 2,
+        "name": "TAKTIL // LAB",
+        "website": null
+      },
+      "external_article": "nuphy-air75",
+      "current_price": 11990,
+      "old_price": 14990,
+      "discount": 20.0,
+      "availability": null,
+      "promotion": "ТОВАР НЕДЕЛИ · + ПОДАРОК · Специальная цена недели + фирменный чехол или витой кабель в подарок (демо)",
+      "updated_at": "2026-11-30T11:29:47.503+00:00"
+    },
+    {
+      "id": 41,
+      "product_id": 13,
+      "store": {
+        "id": 2,
+        "name": "TAKTIL // LAB",
+        "website": null
+      },
+      "external_article": "bloody-ms98-plus",
+      "current_price": 7490,
+      "old_price": 8990,
+      "discount": 17.0,
+      "availability": null,
+      "promotion": "ОГРАНИЧЕННАЯ ПАРТИЯ · Скидка на лимитированную партию + расширенная демо-выгода 1 500 ₽",
+      "updated_at": "2026-11-30T11:29:47.505+00:00"
+    },
+    {
+      "id": 42,
+      "product_id": 14,
+      "store": {
+        "id": 2,
+        "name": "TAKTIL // LAB",
+        "website": null
+      },
+      "external_article": "bloody-s98-naraka",
+      "current_price": 5990,
+      "old_price": 7490,
+      "discount": 20.0,
+      "availability": null,
+      "promotion": "КОМПЛЕКТ ГЕЙМЕРА · Спеццена + фирменные сменные кейкапы в комплекте (демо)",
+      "updated_at": "2026-11-30T11:29:47.505+00:00"
+    }
+  ],
+  "history": [
+    {
+      "id": 1,
+      "offer_id": 38,
+      "store_name": "BYTEHARBOR",
+      "price": 8490,
+      "old_price": 9990,
+      "recorded_at": "2026-11-30T11:29:05.529+00:00"
+    },
+    {
+      "id": 2,
+      "offer_id": 39,
+      "store_name": "BYTEHARBOR",
+      "price": 18850,
+      "old_price": 22990,
+      "recorded_at": "2026-11-30T11:29:05.532+00:00"
+    },
+    {
+      "id": 3,
+      "offer_id": 40,
+      "store_name": "TAKTIL // LAB",
+      "price": 11990,
+      "old_price": 14990,
+      "recorded_at": "2026-11-30T11:29:05.587+00:00"
+    },
+    {
+      "id": 4,
+      "offer_id": 41,
+      "store_name": "TAKTIL // LAB",
+      "price": 7490,
+      "old_price": 8990,
+      "recorded_at": "2026-11-30T11:29:05.588+00:00"
+    },
+    {
+      "id": 5,
+      "offer_id": 42,
+      "store_name": "TAKTIL // LAB",
+      "price": 5990,
+      "old_price": 7490,
+      "recorded_at": "2026-11-30T11:29:05.588+00:00"
+    },
+    {
+      "id": 11,
+      "offer_id": 48,
+      "store_name": "INPUT//LAB",
+      "price": 2190,
+      "old_price": 2690,
+      "recorded_at": "2026-11-30T11:29:05.671+00:00"
+    },
+    {
+      "id": 12,
+      "offer_id": 49,
+      "store_name": "INPUT//LAB",
+      "price": 1590,
+      "old_price": null,
+      "recorded_at": "2026-11-30T11:29:05.672+00:00"
+    },
+    {
+      "id": 13,
+      "offer_id": 50,
+      "store_name": "INPUT//LAB",
+      "price": 4490,
+      "old_price": 5290,
+      "recorded_at": "2026-11-30T11:29:05.672+00:00"
+    },
+    {
+      "id": 19,
+      "offer_id": 56,
+      "store_name": "HYPERPOCKET",
+      "price": 159990,
+      "old_price": 179990,
+      "recorded_at": "2026-11-30T11:29:05.754+00:00"
+    },
+    {
+      "id": 20,
+      "offer_id": 57,
+      "store_name": "HYPERPOCKET",
+      "price": 124990,
+      "old_price": 139990,
+      "recorded_at": "2026-11-30T11:29:05.754+00:00"
+    },
+    {
+      "id": 21,
+      "offer_id": 58,
+      "store_name": "HYPERPOCKET",
+      "price": 36990,
+      "old_price": 43990,
+      "recorded_at": "2026-11-30T11:29:05.755+00:00"
+    },
+    {
+      "id": 27,
+      "offer_id": 64,
+      "store_name": "ТехноМаркет",
+      "price": 34990,
+      "old_price": 39990,
+      "recorded_at": "2026-11-30T11:29:05.948+00:00"
+    },
+    {
+      "id": 28,
+      "offer_id": 65,
+      "store_name": "ТехноМаркет",
+      "price": 72990,
+      "old_price": 79990,
+      "recorded_at": "2026-11-30T11:29:05.949+00:00"
+    },
+    {
+      "id": 29,
+      "offer_id": 66,
+      "store_name": "ТехноМаркет",
+      "price": 62990,
+      "old_price": 69990,
+      "recorded_at": "2026-11-30T11:29:05.949+00:00"
+    },
+    {
+      "id": 38,
+      "offer_id": 38,
+      "store_name": "BYTEHARBOR",
+      "price": 8490,
+      "old_price": 9990,
+      "recorded_at": "2026-11-30T11:29:47.497+00:00"
+    },
+    {
+      "id": 39,
+      "offer_id": 39,
+      "store_name": "BYTEHARBOR",
+      "price": 18850,
+      "old_price": 22990,
+      "recorded_at": "2026-11-30T11:29:47.498+00:00"
+    },
+    {
+      "id": 40,
+      "offer_id": 40,
+      "store_name": "TAKTIL // LAB",
+      "price": 11990,
+      "old_price": 14990,
+      "recorded_at": "2026-11-30T11:29:47.503+00:00"
+    },
+    {
+      "id": 41,
+      "offer_id": 41,
+      "store_name": "TAKTIL // LAB",
+      "price": 7490,
+      "old_price": 8990,
+      "recorded_at": "2026-11-30T11:29:47.505+00:00"
+    },
+    {
+      "id": 42,
+      "offer_id": 42,
+      "store_name": "TAKTIL // LAB",
+      "price": 5990,
+      "old_price": 7490,
+      "recorded_at": "2026-11-30T11:29:47.505+00:00"
+    },
+    {
+      "id": 48,
+      "offer_id": 48,
+      "store_name": "INPUT//LAB",
+      "price": 2190,
+      "old_price": 2690,
+      "recorded_at": "2026-11-30T11:29:47.515+00:00"
+    },
+    {
+      "id": 49,
+      "offer_id": 49,
+      "store_name": "INPUT//LAB",
+      "price": 1590,
+      "old_price": null,
+      "recorded_at": "2026-11-30T11:29:47.515+00:00"
+    },
+    {
+      "id": 50,
+      "offer_id": 50,
+      "store_name": "INPUT//LAB",
+      "price": 4490,
+      "old_price": 5290,
+      "recorded_at": "2026-11-30T11:29:47.515+00:00"
+    },
+    {
+      "id": 56,
+      "offer_id": 56,
+      "store_name": "HYPERPOCKET",
+      "price": 159990,
+      "old_price": 179990,
+      "recorded_at": "2026-11-30T11:29:47.527+00:00"
+    },
+    {
+      "id": 57,
+      "offer_id": 57,
+      "store_name": "HYPERPOCKET",
+      "price": 124990,
+      "old_price": 139990,
+      "recorded_at": "2026-11-30T11:29:47.528+00:00"
+    },
+    {
+      "id": 58,
+      "offer_id": 58,
+      "store_name": "HYPERPOCKET",
+      "price": 36990,
+      "old_price": 43990,
+      "recorded_at": "2026-11-30T11:29:47.528+00:00"
+    },
+    {
+      "id": 64,
+      "offer_id": 64,
+      "store_name": "ТехноМаркет",
+      "price": 34990,
+      "old_price": 39990,
+      "recorded_at": "2026-11-30T11:29:47.537+00:00"
+    },
+    {
+      "id": 65,
+      "offer_id": 65,
+      "store_name": "ТехноМаркет",
+      "price": 72990,
+      "old_price": 79990,
+      "recorded_at": "2026-11-30T11:29:47.537+00:00"
+    },
+    {
+      "id": 66,
+      "offer_id": 66,
+      "store_name": "ТехноМаркет",
+      "price": 62990,
+      "old_price": 69990,
+      "recorded_at": "2026-11-30T11:29:47.538+00:00"
+    }
+  ]
+}

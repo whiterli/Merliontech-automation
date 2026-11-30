@@ -1,14 +1,12 @@
 # Мониторинг цен и промоакций конкурентов
 
-Backend для хакатона MerlionTech. Принимает карточки от парсеров, хранит цены и наличие, ведёт историю и сопоставляет один и тот же товар в разных магазинах. Frontend забирает данные через REST API. Swagger: `/docs`.
+Backend принимает карточки от парсеров, хранит цены и отдаёт их панели. Ниже — как запустить всё локально. База при этом SQLite, PostgreSQL ставить не нужно.
 
-## Стек
+## Как запустить
 
-Python 3.11+, FastAPI, PostgreSQL, SQLAlchemy 2, Pydantic 2, Alembic, APScheduler.
+Нужны Python 3.11+ и Node.js 20+. Откройте два терминала в папке проекта.
 
-Локально без установленного PostgreSQL приложение стартует на SQLite (`sqlite:///./price_monitor.db`). Для общей базы команды используйте PostgreSQL: строка подключения меняется только в `.env`.
-
-## Запуск
+Первый запуск, терминал 1 — API:
 
 ```powershell
 cd C:\Users\Igor\Dev\Merliontech-automation
@@ -18,13 +16,37 @@ python -m pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
-Без `.env` используется SQLite-файл `price_monitor.db` в корне проекта. Этого достаточно, чтобы поднять API локально. Файл `.env` нужен, когда подключаете PostgreSQL: скопируйте `.env.example` и проверьте `DATABASE_URL`.
+Первый запуск, терминал 2 — панель:
 
-Сервис: http://127.0.0.1:8000  
-Swagger: http://127.0.0.1:8000/docs  
-Проверка: http://127.0.0.1:8000/health
+```powershell
+cd C:\Users\Igor\Dev\Merliontech-automation\frontend
+copy .env.example .env
+npm ci
+npm run dev
+```
 
-При первом запуске создаются таблицы и 14 товаров Ситилинка с ценой, старой ценой, скидкой и тремя точками истории. Повторный запуск данные не дублирует.
+Откройте http://127.0.0.1:5173. API и Swagger: http://127.0.0.1:8000/docs.
+
+В следующий раз зависимости ставить не нужно. Терминал 1:
+
+```powershell
+cd C:\Users\Igor\Dev\Merliontech-automation
+.\.venv\Scripts\Activate.ps1
+uvicorn app.main:app --reload
+```
+
+Терминал 2:
+
+```powershell
+cd C:\Users\Igor\Dev\Merliontech-automation\frontend
+npm run dev
+```
+
+При первом старте API сам создаёт базу `price_monitor.db` и 14 товаров Ситилинка. Повторный запуск их не дублирует. Файл `.env` для этого не нужен.
+
+## Стек
+
+Python 3.11+, FastAPI, PostgreSQL, SQLAlchemy 2, Pydantic 2, Alembic, APScheduler. Локально без PostgreSQL используется SQLite.
 
 ### PostgreSQL
 
