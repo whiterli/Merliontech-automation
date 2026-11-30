@@ -48,6 +48,15 @@ export function StatusPill({ status }: { status: string }) {
   return <span className={`status-pill ${meta.className}`}><i />{meta.label}</span>;
 }
 
+function offerPageUrl(value: string | null) {
+  // Сидированные демо-предложения имеют заглушку example.invalid — такую ссылку не показываем.
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return /^https?:$/.test(url.protocol) && !url.hostname.endsWith('example.invalid') ? url.href : null;
+  } catch { return null; }
+}
+
 export function OffersTable({ offers, highlight = true }: { offers: Offer[]; highlight?: boolean }) {
   const eligible = offers.filter(offer => offer.availability === true);
   const best = (eligible.length ? eligible : offers.filter(offer => offer.availability == null))
@@ -60,7 +69,7 @@ export function OffersTable({ offers, highlight = true }: { offers: Offer[]; hig
       <td>{offer.discount != null && offer.discount > 0 ? <span className="pill green">−{percent(offer.discount)}</span> : '—'}</td>
       <td><Availability value={offer.availability} /></td><td className="conditions">{offer.promotion || '—'}</td>
       <td className="nowrap">{formatDate(offer.updated_at)}</td>
-      <td>{offer.product_url ? <a className="icon-link" href={offer.product_url} target="_blank" rel="noreferrer" aria-label={`Открыть страницу предложения в магазине ${offer.store.name}`} title="Открыть страницу предложения"><ExternalLink size={17} /></a> : '—'}</td>
+      <td>{offerPageUrl(offer.product_url) ? <a className="icon-link" href={offerPageUrl(offer.product_url)!} target="_blank" rel="noreferrer" aria-label={`Открыть страницу предложения в магазине ${offer.store.name}`} title="Открыть страницу предложения"><ExternalLink size={17} /></a> : '—'}</td>
     </tr>)}</tbody>
   </table></div>;
 }
