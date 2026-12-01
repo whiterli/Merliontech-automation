@@ -282,3 +282,39 @@ class CollectionStatusOut(BaseModel):
     parsers_interval_minutes: int
     jobs: list[SchedulerJobOut] = Field(default_factory=list)
     last_run: CollectionLogOut | None = None
+
+
+class TrendPointOut(BaseModel):
+    day: str
+    price: float | None = None
+
+
+class AvailabilityBreakdownOut(BaseModel):
+    in_stock: int = 0
+    out_of_stock: int = 0
+    unknown: int = 0
+
+
+class CatalogOverviewOut(BaseModel):
+    """KPI главной страницы. Считается на сервере одним проходом."""
+
+    products_tracked: int = 0
+    products_with_offers: int = 0
+    stores_with_offers: int = 0
+    offers_total: int = 0
+    offers_in_stock: int = 0
+    discount_offers: int = 0
+    products_with_discount: int = 0
+    best_discount: float | None = None
+    min_competitor_price: float | None = None
+    last_collected_at: datetime | None = None
+    availability: AvailabilityBreakdownOut = Field(default_factory=AvailabilityBreakdownOut)
+    trend_days: int = 30
+    trend: list[TrendPointOut] = Field(default_factory=list)
+
+    @field_validator("last_collected_at")
+    @classmethod
+    def retain_utc_offset(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value

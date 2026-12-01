@@ -154,3 +154,21 @@ def test_search_and_stores(client):
     assert stores.status_code == 200
     assert stores.json()[0]["name"] == "Ситилинк"
     assert client.get("/health").json()["status"] == "ok"
+
+
+def test_catalog_filters_match_complete_labels_and_keep_pagination(client):
+    with SessionLocal() as db:
+        seed_citilink(db)
+        db.commit()
+
+    response = client.get("/api/products", params={"brand": "apple", "category": "СМАРТФОНЫ", "store": "ситилинк"})
+    assert response.status_code == 200
+    assert response.json()["total"] == 1
+    assert response.json()["items"][0]["brand"] == "Apple"
+
+    response = client.get("/api/products", params={"category": "смартфоны", "limit": 1})
+    assert response.status_code == 200
+    assert response.json()["total"] > 1
+    assert len(response.json()["items"]) == 1
+
+    assert client.get("/api/products", params={"brand": "App"}).json()["total"] == 0

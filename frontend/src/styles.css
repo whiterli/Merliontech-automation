@@ -12,7 +12,12 @@
   --dim: #808080;
   --line: #e6e6e6;
   --side: 232px;
-  --red: #ff3333;
+  /* Скидка и снижение цены — выгода для покупателя, поэтому зелёный.
+     Рост цены и предупреждение — красный. Раньше зелёный указывал на --red,
+     из-за чего «−15%» и «В наличии» рисовались красным. */
+  --green: #14804a;
+  --amber: #9a5c00;
+  --red: #d32029;
 }
 
 body { margin: 0; min-width: 320px; background: #fff; }
@@ -124,9 +129,10 @@ td.conditions { min-width: 160px; max-width: 340px; color: #4d4d4d; }
 .nowrap { white-space: nowrap; }
 .pill { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 13px; font-weight: 750; padding: 2px 0; border-radius: 0; background: transparent; }
 .pill i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.pill.green { color: var(--red); }
+.pill.green { color: var(--green); }
 .pill.neutral, .pill.muted { color: #808080; }
-.pill.amber { color: var(--red); }
+.pill.amber { color: var(--amber); }
+.pill.red { color: var(--red); }
 .best-tag { display: flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 12px; font-weight: 750; color: #111; }
 .icon-link, .icon-button { display: inline-grid; width: 34px; height: 34px; place-items: center; color: #2d6bff; border-radius: 10px; background: transparent; border: 0; }
 .icon-link:hover, .icon-button:hover { background: #e8f0ff; }

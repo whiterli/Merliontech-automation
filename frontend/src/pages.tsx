@@ -32,16 +32,30 @@ function CollectionSummary() {
 }
 
 export function Overview({ data }: { data: CatalogData }) {
-  const discounted = new Set(data.offers.filter(offer => (offer.discount ?? 0) > 0).map(offer => offer.product_id));
-  const withOffers = new Set(data.offers.map(offer => offer.product_id));
-  const withAvailableOrUnknown = new Set(data.offers.filter(offer => offer.availability !== false).map(offer => offer.product_id));
-  const missing = data.products.filter(product => !withAvailableOrUnknown.has(product.id)).length;
-  const noOffers = data.products.filter(product => !withOffers.has(product.id)).length;
+  // KPI приходят из GET /api/overview одним запросом. В демо-режиме сводки нет,
+  // поэтому значения считаются на клиенте по тем же правилам.
+  const ov = data.overview;
+  const competitors = data.offers.filter(offer => isCompetitor(offer));
+  const live = competitors.filter(offer => !offer.is_demo);
+  const ranking = live.length ? live : competitors;
+  const fallbackDiscounts = ranking.filter(offer => (offer.discount ?? 0) > 0);
+  const fallbackMin = ranking.length ? Math.min(...ranking.map(offer => offer.current_price)) : null;
+  const fallbackBest = fallbackDiscounts.length ? Math.max(...fallbackDiscounts.map(offer => offer.discount ?? 0)) : null;
+
+  const tracked = ov?.products_tracked ?? data.products.length;
+  const offersTotal = ov?.offers_total ?? data.offers.length;
+  const storesCount = ov?.stores_with_offers ?? new Set(data.offers.map(offer => offer.store.id)).size;
+  const inStock = ov?.offers_in_stock ?? data.offers.filter(offer => offer.availability === true).length;
+  const minPrice = ov ? ov.min_competitor_price : fallbackMin;
+  const discountCount = ov?.discount_offers ?? fallbackDiscounts.length;
+  const productsWithDiscount = ov?.products_with_discount ?? new Set(fallbackDiscounts.map(offer => offer.product_id)).size;
+  const bestDiscount = ov ? ov.best_discount : fallbackBest;
+
   const cards = [
-    { label: 'Товары под наблюдением', value: data.products.length, icon: Package, tone: 'blue', context: `${sortedUnique(data.products.map(product => product.category)).length} категорий` },
-    { label: 'Найденные предложения', value: data.offers.length, icon: Boxes, tone: 'violet', context: `${new Set(data.offers.map(offer => offer.store.id)).size} магазинов с предложениями` },
-    { label: 'Товары со скидкой', value: discounted.size, icon: Tag, tone: 'mint', context: 'По последним данным магазинов' },
-    { label: 'Нет в наличии', value: missing, icon: PackageMinus, tone: 'peach', context: `Без предложений: ${noOffers} · Нет в наличии: ${missing - noOffers}` },
+    { label: 'Товары под наблюдением', value: String(tracked), icon: Package, tone: 'blue', context: `${sortedUnique(data.products.map(product => product.category)).length} категорий` },
+    { label: 'Предложения конкурентов', value: String(offersTotal), icon: Boxes, tone: 'violet', context: `${storesCount} магазинов · ${inStock} в наличии` },
+    { label: 'Минимальная цена конкурента', value: money(minPrice), icon: Tag, tone: 'mint', context: minPrice == null ? 'Предложений конкурентов пока нет' : 'Лучшая цена среди конкурентов' },
+    { label: 'Обнаруженные скидки', value: String(discountCount), icon: PackageMinus, tone: 'peach', context: bestDiscount == null ? 'Скидок не найдено' : `У ${productsWithDiscount} товаров · макс. ${percent(bestDiscount)}` },
   ];
   return <>
     <Title title="Обзор рынка" description="Цены, скидки и наличие товаров у конкурентов" action={<a className="button primary" href="#/catalog">Открыть каталог <ArrowRight size={16} /></a>} />

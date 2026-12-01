@@ -33,7 +33,8 @@ export function ProductSelect({ products, value, change }: { products: Product[]
 }
 
 export function Availability({ value }: { value: boolean | null }) {
-  return <span className={`pill ${value === true ? 'green' : value === false ? 'muted' : 'neutral'}`}><i />{value === true ? 'В наличии' : value === false ? 'Нет в наличии' : 'Неизвестно'}</span>;
+  // «В наличии» — не выгода, поэтому зелёный здесь не про скидку, а про состояние.
+  return <span className={`pill ${value === true ? 'green' : value === false ? 'red' : 'neutral'}`}><i />{value === true ? 'В наличии' : value === false ? 'Нет в наличии' : 'Неизвестно'}</span>;
 }
 
 const statusMeta: Record<string, { label: string; className: string }> = {
@@ -106,7 +107,7 @@ export function Changes({ data }: { data: CatalogData }) {
         <tbody>{rows.map(({ offer, current, previous, percent: delta }) => <tr key={current.id}>
           <td><a className="product-link" href={`#/products/${offer.product_id}`}>{titles.get(offer.product_id)}</a></td>
           <td>{offer.store.name}</td><td>{money(previous.price)}</td><td>{money(current.price)}</td>
-          <td><span className={`pill ${delta < 0 ? 'green' : 'amber'}`}>{delta < 0 ? <ArrowDown size={13} /> : <ArrowUp size={13} />}{percent(Math.abs(delta))}</span></td>
+          <td><span className={`pill ${delta < 0 ? 'green' : 'red'}`}>{delta < 0 ? <ArrowDown size={13} /> : <ArrowUp size={13} />}{percent(Math.abs(delta))}</span></td>
           <td className="nowrap">{formatDate(current.recorded_at)}</td>
         </tr>)}</tbody>
       </table></div>}

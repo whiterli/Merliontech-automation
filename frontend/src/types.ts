@@ -62,6 +62,26 @@ export interface CatalogData {
   offers: Offer[];
   history: HistoryPoint[];
   demonstrative: boolean;
+  // Сводка главной. Необязательна: в демо-режиме считается на клиенте.
+  overview?: CatalogOverview;
+}
+// KPI главной страницы: считаются на сервере одним запросом GET /api/overview.
+export interface TrendPoint { day: string; price: number | null }
+export interface AvailabilityBreakdown { in_stock: number; out_of_stock: number; unknown: number }
+export interface CatalogOverview {
+  products_tracked: number;
+  products_with_offers: number;
+  stores_with_offers: number;
+  offers_total: number;
+  offers_in_stock: number;
+  discount_offers: number;
+  products_with_discount: number;
+  best_discount: number | null;
+  min_competitor_price: number | null;
+  last_collected_at: string | null;
+  availability: AvailabilityBreakdown;
+  trend_days: number;
+  trend: TrendPoint[];
 }
 // Mirrors the collection schemas in app/schemas.py at the repository root.
 export interface CollectionLog {

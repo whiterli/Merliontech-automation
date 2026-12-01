@@ -22,6 +22,7 @@ from app.models import (
 from app.schemas import (
     AnalyticsOut,
     AvailabilitySummaryOut,
+    CatalogOverviewOut,
     CollectionHistoryOut,
     CollectionLogOut,
     CollectionRunOut,
@@ -53,6 +54,7 @@ from app.services.analytics import (
 )
 from app.services.crud import prices_are_demonstrative
 from app.services.normalization import DataValidationError, normalize_store_key, normalize_text
+from app.services.overview import catalog_overview
 from app.services.offers import (
     confirm_match,
     match_all,
@@ -76,6 +78,13 @@ def _money(value) -> float | None:
 def _like(value: str) -> str:
     escaped = normalize_text(value).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     return f"%{escaped}%"
+
+
+def _matching_labels(db: Session, column, value: str) -> list[str]:
+    """Apply the same Unicode normalization on SQLite and PostgreSQL."""
+    target = normalize_text(value)
+    labels = db.scalars(select(column).where(column.is_not(None)).distinct())
+    return [label for label in labels if normalize_text(label) == target]
 
 
 def _product_out(product: Product, offers: list[CompetitorOffer] | None = None) -> ProductOut:
@@ -155,19 +164,24 @@ def list_products(
     if q:
         stmt = stmt.where(Product.search_text.like(_like(q), escape="\\"))
     if brand:
-        stmt = stmt.where(Product.search_text.like(_like(brand), escape="\\"))
+        stmt = stmt.where(Product.brand.in_(_matching_labels(db, Product.brand, brand)))
     if category:
-        stmt = stmt.where(Product.search_text.like(_like(category), escape="\\"))
+        stmt = stmt.where(Product.category.in_(_matching_labels(db, Product.category, category)))
     if store:
-        stmt = (
-            stmt.join(CompetitorOffer, CompetitorOffer.product_id == Product.id)
+        store_offer_exists = (
+            select(CompetitorOffer.id)
             .join(Store, Store.id == CompetitorOffer.store_id)
-            .where(Store.normalized_name == normalize_store_key(store))
+            .where(
+                CompetitorOffer.product_id == Product.id,
+                Store.normalized_name == normalize_store_key(store),
+            )
+            .exists()
         )
-    total = db.scalar(select(func.count()).select_from(stmt.distinct().subquery())) or 0
+        stmt = stmt.where(store_offer_exists)
+    total = db.scalar(stmt.with_only_columns(func.count())) or 0
     products = list(
         db.scalars(
-            stmt.options(selectinload(Product.offers)).distinct().order_by(Product.id).limit(limit).offset(offset)
+            stmt.options(selectinload(Product.offers)).order_by(Product.id).limit(limit).offset(offset)
         ).all()
     )
     return ProductListOut(
@@ -196,6 +210,18 @@ def get_offers(product_id: int, db: Session = Depends(get_db)) -> list[OfferOut]
 def get_history(product_id: int, db: Session = Depends(get_db)) -> list[HistoryPointOut]:
     product = _require_product(db, product_id)
     return [_history_out(item) for item in product_history(db, product.id)]
+
+
+@router.get("/overview", response_model=CatalogOverviewOut, tags=["analytics"])
+def get_overview(
+    days: int = Query(default=30, ge=1, le=365),
+    db: Session = Depends(get_db),
+) -> CatalogOverviewOut:
+    """KPI главной страницы и динамика средней цены за период.
+
+    Один запрос вместо обхода `/api/dashboard/{id}` по каждому товару.
+    """
+    return CatalogOverviewOut.model_validate(catalog_overview(db, days=days))
 
 
 @router.get("/stores", response_model=list[StoreOut], tags=["stores"])

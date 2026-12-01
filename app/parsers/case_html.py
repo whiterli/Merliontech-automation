@@ -1,9 +1,9 @@
 """Read product literals embedded in the five supplied HTML documents."""
 import re
 from pathlib import Path
-import json5
 
 from app.parsers.base import Listing, SourceError
+from app.parsers.json5lite import Json5Error, parse_array
 
 SOURCES = {
     'technomarket': ('ТехноМаркет', 'Ноутбуки'),
@@ -27,7 +27,9 @@ def read_storefront(path: Path):
     shop, category = SOURCES[key]
     page = path.read_text(encoding='utf-8')
     if key == 'technomarket':
-        # The bundled variable name can change when the site is built again.
+        # The bundled variable name can change when the site is built again,
+        # so the array is located by its first product object rather than by
+        # the identifier it is assigned to.
         marker = r'\[\{id:\d+,brand:"[^"]+",model:'
     else:
         marker = r'\bconst\s+(?:PRODUCTS|PHONES)\s*=\s*(?P<array>\[)'
@@ -39,9 +41,12 @@ def read_storefront(path: Path):
     if key == 'byte_harbor':
         # Two references to illustrations are variables, not product attributes.
         data = re.sub(r'\b(?:toshiba|seagate)FallbackSvg\b(?=\s*[,}\]])', 'null', data)
-    products, error, _ = json5.parse(data, consume_trailing=False)
-    if error or not isinstance(products, list) or not products:
-        raise ValueError(f'{path.name}: ошибка чтения массива: {error}')
+    try:
+        products = parse_array(data)
+    except Json5Error as exc:
+        raise ValueError(f'{path.name}: ошибка чтения массива: {exc}') from exc
+    if not isinstance(products, list) or not products:
+        raise ValueError(f'{path.name}: массив товаров пуст или имеет неверный тип')
     offers = []
     for item in products:
         if key == 'mouse_store' and item['category'] != 'mouse':

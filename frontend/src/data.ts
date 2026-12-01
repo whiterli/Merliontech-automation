@@ -15,14 +15,27 @@ async function demo(): Promise<CatalogData> {
 
 export async function loadCatalog(signal: AbortSignal): Promise<CatalogData> {
   if (demoMode) return demo();
-  const [catalog, stores] = await Promise.all([api.products(signal), api.stores(signal)]);
+  const [catalog, stores, overview] = await Promise.all([
+    api.products(signal),
+    api.stores(signal),
+    api.overview(signal),
+  ]);
   const items: Dashboard[] = [];
-  // Keep the per-product requests bounded even when the backend catalog grows.
+  // Ограничиваем число запросов даже при росте каталога: пачки по 6.
+  // KPI и график главной больше не зависят от этого обхода — они приходят
+  // из /api/overview. Здесь остаются только предложения для таблиц и карточек.
   for (let offset = 0; offset < catalog.items.length; offset += 6) {
     const group = catalog.items.slice(offset, offset + 6);
     items.push(...await Promise.all(group.map(product => api.dashboard(product.id, signal))));
   }
-  return { products: catalog.items, stores, offers: items.flatMap(item => item.offers), history: items.flatMap(item => item.history), demonstrative: catalog.demonstrative };
+  return {
+    products: catalog.items,
+    stores,
+    offers: items.flatMap(item => item.offers),
+    history: items.flatMap(item => item.history),
+    demonstrative: catalog.demonstrative,
+    overview,
+  };
 }
 
 export async function loadProduct(id: number, signal: AbortSignal) {
