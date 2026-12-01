@@ -86,7 +86,7 @@ V1 описана в [docs/06-arhitektura-v1.md](docs/06-arhitektura-v1.md): к�
 
 | Контур | V1 | V2 |
 | --- | --- | --- |
-| Источники данных | Только приём карточек от внешних парсеров | Свои адаптеры Эльдорадо и CompDay + сбор по URL + недоступные источники с зафиксированной причиной |
+| Источники данных | Только приём карточек от внешних парсеров | Прямые карточки М.Видео и CompDay, пять HTML-витрин кейса, журнал недоступных источников |
 | Запуск сбора | Снаружи, вручную | Планировщик полного цикла + ручной `POST /api/collection/run`, блокировка параллельных запусков (409) |
 | Планировщик | Только сопоставление каждые 15 мин | + полный цикл сбора, `max_instances=1`, корректное завершение задач при остановке |
 | Журналирование сбора | Нет | `collection_logs`, API `collection/history`, `collection/sources`, `collection/status` |
@@ -109,8 +109,9 @@ app/
     base.py                Listing, CatalogQuery, SourceError, SourceLimitation
     http.py                PageFetcher: обычный GET, пауза 0,8 с, таймаут 30 с
     htmlutil.py            разбор HTML и Schema.org-разметки
-    eldorado.py            адаптер Эльдорадо (публичный поиск)
-    compday.py             адаптер CompDay (публичный поиск)
+    catalog_retail.py      прямые карточки М.Видео и CompDay
+    case_html.py           пять HTML-витрин кейса
+    compday.py             адаптер CompDay для прежнего учебного профиля
     registry.py            рабочие адаптеры и недоступные источники с причинами
     selection.py           choose_listing: выбор подходящей карточки из выдачи
   services/
@@ -123,8 +124,8 @@ app/
     crud.py                категории, настройки, флаг демонстрационных цен
     reports.py             отчётные выборки
     parsers.py             сбор карточек по URL (Schema.org Product/Offer)
-    seed.py                стартовый каталог: 14 товаров Ситилинка (is_demo)
-  data/citilink_products.json  эталонный каталог Ситилинка
+    case_catalog.py        14 эталонных товаров из CSV и правила сопоставления
+  data/citilink_products.json  прежний учебный каталог
 alembic/                   миграции 001–003
 frontend/src/
   main.tsx                 оболочка, hash-маршрутизация, обновление данных
@@ -142,12 +143,16 @@ docs/                      документы пилота (включая ар�
 
 Нужны Python 3.11+ и Node.js 20+. Откройте два терминала в папке проекта.
 
+Для профиля хакатона положите командный `case_catalog.csv` в `app/data/`, а пять HTML-файлов — в `app/data/storefronts/`. Используйте имена `technomarket.html`, `phone.html`, `byte_harbor.html`, `mouse_store.html` и `klava_shop.html`. На первом запуске профиля укажите отдельный файл SQLite, чтобы не смешать старый тестовый каталог с официальным.
+
 Первый запуск, терминал 1 — API:
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
+python -m playwright install chromium
+$env:DATABASE_URL = "sqlite:///./checkpoint2.db"
 uvicorn app.main:app --reload
 ```
 
@@ -164,7 +169,7 @@ npm run dev
 
 В следующий раз зависимости ставить не нужно: `uvicorn app.main:app --reload` и `npm run dev` в папке `frontend`.
 
-При первом старте API сам создаёт базу `price_monitor.db`, 14 товаров Ситилинка и справочник магазинов. Повторный запуск их не дублирует. Файл `.env` для локального запуска не нужен.
+При старте API загружает 14 эталонных товаров. Предложения и история появляются после запуска сбора. Для локального просмотра без материалов выставьте `LEGACY_DEMO_CATALOG=true` и используйте отдельную базу со старым учебным набором.
 
 ### PostgreSQL
 
@@ -191,13 +196,13 @@ DATABASE_URL=postgresql+psycopg://price:price@localhost:5432/price_monitor
 python -m pytest
 ```
 
-48 тестов: API, сбор и изоляция ошибок источников, сопоставление, парсеры, миграции схемы, планировщик и полный цикл. Тесты работают на отдельной базе `test_price_monitor.db` и не трогают рабочие данные; сеть не используется — ответы витрин подменяются.
+Тесты работают на отдельной базе `test_price_monitor.db`. Сеть не используется. Интеграционный тест сопоставления всех 14 товаров использует материалы команды и пропускается без них.
 
 ## Автоматический сбор (планировщик)
 
 При `SCHEDULER_ENABLED=true` вместе с приложением запускается APScheduler — фоновый, сбор не привязан к запросам дашборда. Задачи:
 
-- `collect-catalog-full-cycle` — полный цикл: список товаров Ситилинка → сбор по источникам (Эльдорадо, CompDay; недоступные источники фиксируются с пояснением) → нормализация, сохранение и история цен (внутри `upsert_offer`) → сопоставление (`match_all`). Дашборд обновляется автоматически, т.к. читает актуальную базу. Интервал — `COLLECTION_PARSERS_INTERVAL_MINUTES` (по умолчанию 60). `COLLECTION_RUN_ON_STARTUP=true` запускает цикл сразу при старте приложения.
+- `collect-catalog-full-cycle` — полный цикл: список товаров Ситилинка → сбор по источникам (М.Видео, CompDay, витрины кейса; недоступные источники фиксируются с пояснением) → нормализация, сохранение и история цен (внутри `upsert_offer`) → сопоставление (`match_all`). Дашборд обновляется автоматически, т.к. читает актуальную базу. Интервал — `COLLECTION_PARSERS_INTERVAL_MINUTES` (по умолчанию 60). `COLLECTION_RUN_ON_STARTUP=true` запускает цикл сразу при старте приложения.
 - `match-products` — плановое сопоставление, интервал `SCHEDULER_INTERVAL_MINUTES` (по умолчанию 15).
 - `collect-product-urls` — сбор по `COLLECTION_SOURCES`, интервал `COLLECTION_INTERVAL_MINUTES`.
 
@@ -209,7 +214,7 @@ python -m pytest
 
 ```powershell
 python -m app.services.collection                      # рабочие источники и журнал недоступных
-python -m app.services.collection --sources eldorado,compday
+python -m app.services.collection --sources mvideo,compday
 ```
 
 ### Сбор по URL карточек
@@ -340,7 +345,7 @@ Invoke-RestMethod http://127.0.0.1:8000/api/products?q=iphone
 
 Демо-режим включается только явно: `VITE_DEMO_MODE=true` в `frontend/.env`. Тогда интерфейс показывает учебные витрины из `frontend/src/demo-data.json` с верхней плашкой «Демонстрационный режим». При любой ошибке API реальные данные демонстрационными не подменяются — показывается сообщение об ошибке с кнопкой повтора.
 
-Стартовый снимок Ситилинка (seed) помечен в базе `is_demo = true`: такие предложения отмечены плашкой «Демо» в таблицах, а список товаров возвращает `prices_are_demonstrative: true`, о чём панель сообщает отдельной плашкой. Реальные цены конкурентов появляются после запуска сбора.
+В основном профиле предложения пяти витрин помечаются `is_demo = true`. Дашборд показывает отметку «Демо» рядом с предложениями и в истории. При наличии розничных наблюдений сравнение выделяет розничное предложение.
 
 ## База данных
 

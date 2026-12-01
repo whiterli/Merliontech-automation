@@ -89,14 +89,15 @@ export function PriceHistory({ history }: { history: HistoryPoint[] }) {
   const options = [7, 30, 90].filter(days => days < span);
   const start = last && options.includes(Number(period)) ? timestamp(last.recorded_at) - Number(period) * 86400000 : -Infinity;
   const points = new Map<number, { time: number } & Record<string, number>>();
-  const series = new Map<number, string>();
+  const series = new Map<string, string>();
   for (const observation of ordered) {
     const time = timestamp(observation.recorded_at);
     if (time < start) continue;
     const row: { time: number } & Record<string, number> = points.get(time) ?? { time };
-    row[`offer_${observation.offer_id}`] = observation.price;
+    const key = "offer_" + observation.offer_id + (observation.is_demo ? "_demo" : "");
+    row[key] = observation.price;
     points.set(time, row);
-    series.set(observation.offer_id, observation.store_name);
+    series.set(key, observation.store_name + (observation.is_demo ? " · Демо" : ""));
   }
   const rows = [...points.values()];
   const precision = rows.length > 1 && rows.at(-1)!.time - rows[0].time < 60000;
@@ -109,7 +110,7 @@ export function PriceHistory({ history }: { history: HistoryPoint[] }) {
           {grid}<XAxis dataKey="time" type="number" scale="time" domain={['dataMin', 'dataMax']} ticks={rows.length <= 8 ? rows.map(row => row.time) : undefined} tickFormatter={tick} tick={axis} axisLine={false} tickLine={false} />
           <YAxis domain={['auto', 'auto']} tickFormatter={tickMoney} tick={axis} axisLine={false} tickLine={false} width={67} /><Legend wrapperStyle={{ fontSize: 12 }} />
           <Tooltip formatter={priceFormat} labelFormatter={value => precision ? tick(Number(value)) : timeFormat(value)} contentStyle={tool} />
-          {[...series].map(([id, store], index) => <Line key={id} dataKey={`offer_${id}`} name={Array.from(series.values()).filter(value => value === store).length > 1 ? `${store} · #${id}` : store}
+          {[...series].map(([id, store], index) => <Line key={id} dataKey={id} name={Array.from(series.values()).filter(value => value === store).length > 1 ? `${store} · #${id}` : store}
             type="linear" connectNulls stroke={palette[index % palette.length]} strokeWidth={2.5} dot={{ r: rows.length > 60 ? 0 : 4 }} isAnimationActive={false} />)}
         </LineChart>
       </ResponsiveContainer></div>}

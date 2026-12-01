@@ -9,3 +9,5 @@ logs/
 .idea/
 .vscode/
 uvicorn.log
+/app/data/case_catalog.csv
+/app/data/storefronts/

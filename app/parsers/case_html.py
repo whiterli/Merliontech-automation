@@ -1,0 +1,108 @@
+"""Read product literals embedded in the five supplied HTML documents."""
+import re
+from pathlib import Path
+import json5
+
+from app.parsers.base import Listing, SourceError
+
+SOURCES = {
+    'technomarket': ('ТехноМаркет', 'Ноутбуки'),
+    'phone': ('HYPERPOCKET', 'Смартфоны'),
+    'byte_harbor': ('BYTEHARBOR', 'Внешние накопители'),
+    'mouse_store': ('INPUT//LAB', 'Компьютерные мыши'),
+    'klava_shop': ('TAKTIL // LAB', 'Клавиатуры'),
+}
+
+SPEC_KEYS = {
+    'technomarket': 'model diagonalLabel screenType cpu ram ssd gpu os color',
+    'phone': 'config colorName',
+    'byte_harbor': 'model type capacity interface color',
+    'mouse_store': 'deviceTypeText connection sensor dpiText color weight buttons battery polling shape',
+    'klava_shop': 'typeLabel connectionText switchType format color features',
+}
+
+
+def read_storefront(path: Path):
+    key = path.stem
+    shop, category = SOURCES[key]
+    page = path.read_text(encoding='utf-8')
+    if key == 'technomarket':
+        # The bundled variable name can change when the site is built again.
+        marker = r'\[\{id:\d+,brand:"[^"]+",model:'
+    else:
+        marker = r'\bconst\s+(?:PRODUCTS|PHONES)\s*=\s*(?P<array>\[)'
+    match = re.search(marker, page)
+    if not match:
+        raise ValueError(f'{path.name}: массив товаров не найден')
+    start = match.start('array') if match.lastgroup else match.start()
+    data = page[start:]
+    if key == 'byte_harbor':
+        # Two references to illustrations are variables, not product attributes.
+        data = re.sub(r'\b(?:toshiba|seagate)FallbackSvg\b(?=\s*[,}\]])', 'null', data)
+    products, error, _ = json5.parse(data, consume_trailing=False)
+    if error or not isinstance(products, list) or not products:
+        raise ValueError(f'{path.name}: ошибка чтения массива: {error}')
+    offers = []
+    for item in products:
+        if key == 'mouse_store' and item['category'] != 'mouse':
+            continue
+        specs = dict(item.get('specs', {}))
+        specs.update({k: item[k] for k in SPEC_KEYS[key].split() if k in item})
+        promotion = item.get('promotion') or item.get('promo')
+        if key == 'phone':
+            promotion = {'title': item['promoName'], 'terms': item['promoPerk']}
+        if key == 'klava_shop':
+            promotion = {'title': item['promoBadge'], 'terms': item['offerText']}
+        if key == 'byte_harbor':
+            promotion = {'title': item['dealName'], 'terms': item['dealItems']}
+        offers.append(dict(
+            source=shop, source_kind='case_storefront', source_ref=path.name,
+            sku=str(item['id']), name=item.get('fullName') or item['name'],
+            category=category, brand=item.get('brand') or item.get('manufacturer'),
+            description=next((item[k] for k in ('description','shortDesc','summary','detailedDesc') if item.get(k)), None),
+            current=item.get('price', item.get('promoPrice')),
+            old=item.get('oldPrice', item.get('regularPrice')),
+            displayed_discount=item.get('discountPercent', item.get('discount')),
+            availability='unknown', promo=promotion, specs=specs, seller=None, region=None,
+        ))
+    return offers
+
+
+def _promotion_terms(promo):
+    if not promo:
+        return None
+    terms = promo.get("terms") or promo.get("description") or promo.get("items")
+    return " · ".join(terms) if isinstance(terms, list) else terms
+
+
+class CaseStorefront:
+    def __init__(self, directory: Path, key: str):
+        self.key = key
+        self.store_name, self.category = SOURCES[key]
+        self.path = directory / (key + ".html")
+        self._listings = None
+        self.is_demo = True
+
+    def search(self, query):
+        if query.category != self.category:
+            return []
+        if self._listings is None:
+            try:
+                rows = read_storefront(self.path)
+            except (OSError, KeyError, ValueError, TypeError) as exc:
+                raise SourceError(f"{self.path.name}: {exc}") from exc
+            self._listings = [
+                Listing(
+                    product_name=row["name"], article=row["sku"],
+                    current_price=str(row["current"]),
+                    old_price=str(row["old"]) if row["old"] is not None else None,
+                    product_url="", store=self.store_name, is_demo=True,
+                    description=row["description"], specifications={
+                        **row["specs"], "витрина кейса": row["source_ref"],
+                    },
+                    promotion=(row["promo"] or {}).get("title"),
+                    promotion_description=_promotion_terms(row["promo"]),
+                )
+                for row in rows
+            ]
+        return self._listings

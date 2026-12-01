@@ -493,7 +493,10 @@ def _link_match(
     )
 
 
-def upsert_offer(db: Session, payload: dict, *, preserve_missing_fields: bool = False) -> OfferUpsertResult:
+def upsert_offer(
+    db: Session, payload: dict, *, preserve_missing_fields: bool = False,
+    catalog_product: Product | None = None, is_demo: bool = False,
+) -> OfferUpsertResult:
     parsed = parse_offer_payload(payload)
     store = get_or_create_store(db, parsed)
     existing = db.scalar(
@@ -502,6 +505,15 @@ def upsert_offer(db: Session, payload: dict, *, preserve_missing_fields: bool = 
             CompetitorOffer.external_article == parsed.external_article,
         )
     )
+    if catalog_product is not None:
+        if existing is not None and existing.product_id != catalog_product.id:
+            raise DataValidationError("артикул источника уже связан с другим товаром")
+        match = MatchResult(0.93, "match", ["подтверждены модель и параметры каталога"])
+        return _save_offer(
+            db, parsed, store, catalog_product, existing, created_product=False,
+            match=match, candidate_id=catalog_product.id, is_demo=is_demo,
+            preserve_missing_fields=preserve_missing_fields,
+        )
     if existing is not None:
         product = db.get(Product, existing.product_id)
         if product is None or product.merged_into_id is not None:
@@ -543,8 +555,8 @@ def upsert_offer(db: Session, payload: dict, *, preserve_missing_fields: bool = 
     )
 
 
-def mark_offer_unavailable(db: Session, payload: dict) -> None:
-    """Меняет только наличие. Цена и история остаются."""
+def mark_offer_unavailable(db: Session, payload: dict, *, record_history: bool = False) -> None:
+    """Обновляет наличие, сохраняя последнюю подтверждённую цену."""
     _, _, store_key = canonical_store(payload["store"])
     article = clean_text(payload.get("article"), limit=255)
     name = clean_text(payload.get("product_name"), limit=500)
@@ -559,8 +571,11 @@ def mark_offer_unavailable(db: Session, payload: dict) -> None:
     )
     if existing is not None and existing.availability_status != "out_of_stock":
         existing.availability_status = "out_of_stock"
+        existing.stock_quantity = 0
         existing.updated_at = utcnow()
-        existing.collected_at = utcnow()
+        existing.collected_at = existing.updated_at
+        if record_history:
+            _record_history(db, existing)
 
 
 def _save_offer(
@@ -574,6 +589,7 @@ def _save_offer(
     match: MatchResult | None,
     candidate_id: int | None,
     preserve_missing_fields: bool = False,
+    is_demo: bool = False,
 ) -> OfferUpsertResult:
     if store.is_own:
         product.origin = "citilink"
@@ -592,6 +608,7 @@ def _save_offer(
             discount=parsed.discount,
             availability_status=status_from_availability(parsed.availability),
             stock_quantity=parsed.stock_quantity,
+            is_demo=is_demo,
             promotion=parsed.promotion,
             promotion_description=parsed.promotion_description,
             product_url=parsed.product_url,
@@ -617,6 +634,11 @@ def _save_offer(
         price_changed = not _same_money(existing.current_price, parsed.current_price) or not _same_money(
             existing.old_price, parsed.old_price
         )
+        availability_changed = parsed.availability is not None and (
+            existing.availability_status != status_from_availability(parsed.availability)
+        )
+        provenance_changed = existing.is_demo != is_demo
+        existing.is_demo = is_demo
         existing.product_id = product.id
         existing.competitor_product_id = listing.id
         existing.external_article = parsed.external_article
@@ -634,9 +656,10 @@ def _save_offer(
             existing.product_url = parsed.product_url
         existing.collected_at = observed_at
         existing.updated_at = observed_at
-        if price_changed:
+        if price_changed or availability_changed or provenance_changed:
             db.flush()
             _record_history(db, existing)
+    listing.is_demo = is_demo
     _link_match(
         db,
         store=store,

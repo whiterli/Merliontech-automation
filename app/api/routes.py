@@ -80,8 +80,9 @@ def _like(value: str) -> str:
 
 def _product_out(product: Product, offers: list[CompetitorOffer] | None = None) -> ProductOut:
     rows = offers if offers is not None else list(product.offers or [])
-    prices = [float(item.current_price) for item in rows]
-    discounts = [float(item.discount) for item in rows if item.discount is not None]
+    ranking = [item for item in rows if not item.is_demo] or rows
+    prices = [float(item.current_price) for item in ranking]
+    discounts = [float(item.discount) for item in ranking if item.discount is not None]
     return ProductOut(
         id=product.id,
         name=product.name,
@@ -127,6 +128,8 @@ def _history_out(item) -> HistoryPointOut:
         store_name=item.offer.store.name,
         price=float(item.price),
         old_price=_money(item.old_price),
+        availability_status=item.availability_status,
+        is_demo=item.is_demo,
         recorded_at=item.recorded_at,
     )
 
@@ -264,15 +267,18 @@ def list_reviews(db: Session = Depends(get_db)) -> list[ReviewOut]:
 def _analytics(offers: list[CompetitorOffer], history: list) -> AnalyticsOut:
     if not offers:
         return AnalyticsOut(offers_count=0, in_stock_count=0)
-    prices = [float(item.current_price) for item in offers]
-    discounts = [float(item.discount) for item in offers if item.discount is not None]
+    ranking = [item for item in offers if not item.is_demo] or offers
+    prices = [float(item.current_price) for item in ranking]
+    discounts = [float(item.discount) for item in ranking if item.discount is not None]
     available = [item for item in offers if item.availability_status == "in_stock"]
-    pool = available or offers
-    best = min(pool, key=lambda item: item.current_price)
+    pool = [item for item in ranking if item.availability_status == "in_stock"] or [
+        item for item in ranking if item.availability_status == "unknown"
+    ]
+    best = min(pool, key=lambda item: item.current_price) if pool else None
     by_offer: dict[int, list] = defaultdict(list)
     for point in history:
         by_offer[point.offer_id].append(point)
-    points = by_offer.get(best.id, [])
+    points = by_offer.get(best.id, []) if best else []
     change = None
     if len(points) >= 2:
         change = float(points[-1].price) - float(points[-2].price)
@@ -283,8 +289,8 @@ def _analytics(offers: list[CompetitorOffer], history: list) -> AnalyticsOut:
         max_price=max(prices),
         avg_price=round(sum(prices) / len(prices), 2),
         max_discount=max(discounts) if discounts else None,
-        best_offer_id=best.id,
-        best_store=best.store.name,
+        best_offer_id=best.id if best else None,
+        best_store=best.store.name if best else None,
         price_change=change,
     )
 
@@ -401,7 +407,7 @@ def reject_product_match(match_id: int, db: Session = Depends(get_db)) -> Produc
 
 @router.post("/collection/run", response_model=CollectionRunOut, tags=["collection"])
 def run_collection(
-    sources: str | None = Query(default=None, description="Ключи через запятую: eldorado, compday"),
+    sources: str | None = Query(default=None, description="Ключи через запятую: mvideo, compday, technomarket, phone, byte_harbor, mouse_store, klava_shop"),
 ) -> CollectionRunOut:
     """Ручной запуск полного цикла: сбор → сопоставление.
 

@@ -64,6 +64,8 @@ class HistoryPointOut(BaseModel):
     store_name: str
     price: float
     old_price: float | None = None
+    availability_status: str | None = None
+    is_demo: bool = False
     recorded_at: datetime
 
 
@@ -198,6 +200,7 @@ class CollectedOfferOut(BaseModel):
 
 
 class SourceRunOut(BaseModel):
+    is_demo: bool = False
     key: str
     store: str
     status: str

@@ -24,6 +24,7 @@ export interface Offer {
   discount: number | null;
   availability: boolean | null;
   promotion: string | null;
+  promotion_description?: string | null;
   product_url: string | null;
   is_demo: boolean;
   updated_at: string;
@@ -35,6 +36,8 @@ export interface HistoryPoint {
   price: number;
   old_price: number | null;
   recorded_at: string;
+  is_demo?: boolean;
+  availability_status?: string | null;
 }
 export interface Analytics {
   offers_count: number;
@@ -79,6 +82,7 @@ export interface CollectionHistory { items: CollectionLog[]; total: number; limi
 export interface CollectionSource { source: string; status: 'success' | 'partial' | 'failed' | 'never_run'; last_run: CollectionLog | null }
 export interface CollectedOffer { query_article: string | null; product_name: string; article: string; price: number; url: string | null; offer_id: number; product_id: number; created_offer: boolean; match_status: string }
 export interface SourceRun {
+  is_demo: boolean;
   key: string;
   store: string;
   status: string;
