@@ -6,7 +6,6 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import getproxies, proxy_bypass
 
-from playwright.sync_api import Error as BrowserError, sync_playwright
 from protego import Protego
 
 from app.config import get_settings
@@ -82,6 +81,14 @@ class MvideoCards:
             time.sleep(self.fetcher.delay_seconds - elapsed)
         proxy = getproxies().get("https") if not proxy_bypass("www.mvideo.ru") else None
         options = {"proxy": {"server": proxy}} if proxy else {}
+        try:
+            from playwright.sync_api import Error as BrowserError, sync_playwright
+        except ImportError as exc:
+            # Playwright нужен только живому адаптеру М.Видео: остальные источники и API работают без него.
+            self.last_request = time.monotonic()
+            raise SourceError(
+                f"{sku}: не установлен playwright (python -m pip install -r requirements.txt, "
+                "затем python -m playwright install chromium)", abort_source=True) from exc
         try:
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(executable_path=get_settings().collection_chromium, **options)

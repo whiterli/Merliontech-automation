@@ -23,7 +23,11 @@ def init_database() -> None:
                 seed_citilink(db)
                 seed_competitors(db)
             else:
-                seed_case_catalog(db)
+                try:
+                    seed_case_catalog(db)
+                except FileNotFoundError as exc:
+                    # Каталог кейса не хранится в git. API должен стартовать и показать причину.
+                    logger.warning("каталог кейса не загружен: %s", exc)
         db.commit()
     except Exception:
         db.rollback()
