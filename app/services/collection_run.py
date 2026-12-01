@@ -9,13 +9,13 @@
 import logging
 import threading
 from collections.abc import Callable
-from datetime import datetime
 
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
 from app.models import utcnow
 from app.services.collection import collect_prices
+from app.services.collection_lock import CollectionInProgressError, database_collection_lock
 from app.services.offers import match_all
 
 logger = logging.getLogger(__name__)
@@ -23,9 +23,6 @@ logger = logging.getLogger(__name__)
 _lock = threading.Lock()
 _current: dict | None = None
 
-
-class CollectionInProgressError(RuntimeError):
-    """Сбор уже выполняется — повторный запуск заблокирован."""
 
 
 def current_run() -> dict | None:
@@ -50,49 +47,48 @@ def run_full_cycle(
     global _current
     if not _lock.acquire(blocking=False):
         raise CollectionInProgressError("сбор уже выполняется")
-    started = utcnow()
-    _current = {"started_at": started, "trigger": trigger, "sources": sources}
-    logger.info("запуск полного цикла сбора: инициатор=%s, источники=%s", trigger, sources or "все")
     try:
-        db = session_factory()
-        try:
-            report = collect_prices(db, sources=sources)
-        finally:
-            db.close()
-        for source in report["sources"]:
-            logger.info(
-                "сбор: источник=%s статус=%s найдено=%s/%s ошибок=%s",
-                source["store"],
-                source["status"],
-                source["products_found"],
-                source["products_requested"],
-                len(source["errors"]),
-            )
-        db = session_factory()
-        try:
-            matching = match_all(db)
-            db.commit()
-        except Exception:
-            db.rollback()
-            logger.exception("сопоставление после сбора завершилось ошибкой")
-            matching = None
-        finally:
-            db.close()
-        if matching is not None:
-            logger.info(
-                "сопоставление после сбора: проверено %s, слито %s, на проверке %s",
-                matching["checked"],
-                len(matching["merged"]),
-                len(matching["pending"]),
-            )
-        return {
-            "started_at": started,
-            "finished_at": utcnow(),
-            "trigger": trigger,
-            "collection": report,
-            "matching": matching,
-        }
+        with session_factory() as db, database_collection_lock(db):
+            return _execute_cycle(db, sources, trigger)
     finally:
         _current = None
         _lock.release()
         logger.info("полный цикл сбора завершён: инициатор=%s", trigger)
+
+
+def _execute_cycle(db: Session, sources: list[str] | None, trigger: str) -> dict:
+    global _current
+    started = utcnow()
+    _current = {"started_at": started, "trigger": trigger, "sources": sources}
+    logger.info("запуск полного цикла сбора: инициатор=%s, источники=%s", trigger, sources or "все")
+    report = collect_prices(db, sources=sources)
+    for source in report["sources"]:
+        logger.info(
+            "сбор: источник=%s статус=%s найдено=%s/%s ошибок=%s",
+            source["store"],
+            source["status"],
+            source["products_found"],
+            source["products_requested"],
+            len(source["errors"]),
+        )
+    try:
+        matching = match_all(db)
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("сопоставление после сбора завершилось ошибкой")
+        matching = None
+    if matching is not None:
+        logger.info(
+            "сопоставление после сбора: проверено %s, слито %s, на проверке %s",
+            matching["checked"],
+            len(matching["merged"]),
+            len(matching["pending"]),
+        )
+    return {
+        "started_at": started,
+        "finished_at": utcnow(),
+        "trigger": trigger,
+        "collection": report,
+        "matching": matching,
+    }

@@ -64,6 +64,8 @@ class HistoryPointOut(BaseModel):
     store_name: str
     price: float
     old_price: float | None = None
+    availability_status: str | None = None
+    is_demo: bool = False
     recorded_at: datetime
 
 
@@ -146,6 +148,14 @@ class ProductMatchOut(BaseModel):
     match_score: float
     match_method: str
     match_status: str
+    reference_name: str
+    reference_article: str | None = None
+    candidate_name: str
+    candidate_article: str
+    candidate_url: str | None = None
+    candidate_price: float | None = None
+    observed_at: datetime | None = None
+    reasons: list[str] = Field(default_factory=list)
     created_at: datetime
     verified_at: datetime | None = None
 
@@ -198,6 +208,7 @@ class CollectedOfferOut(BaseModel):
 
 
 class SourceRunOut(BaseModel):
+    is_demo: bool = False
     key: str
     store: str
     status: str

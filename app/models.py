@@ -182,6 +182,7 @@ class ProductMatch(Base):
     match_method: Mapped[str] = mapped_column(String(32))
     match_status: Mapped[str] = mapped_column(String(32), default=MATCH_PENDING)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    review_evidence: Mapped[dict | None] = mapped_column(json_document(), nullable=True)
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     product: Mapped[Product] = relationship(back_populates="matches")
