@@ -8,6 +8,7 @@ async function demo(): Promise<CatalogData> {
     ...data,
     products: data.products.map(product => ({ ...product, is_demo: true })),
     offers: data.offers.map(offer => ({ ...offer, product_url: null, is_demo: true })),
+    history: data.history.map(point => ({ ...point, is_demo: true })),
     demonstrative: true,
   };
 }

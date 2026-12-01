@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     collection_parsers_interval_minutes: PositiveInt = 60
     collection_run_on_startup: bool = False
     seed_on_startup: bool = True
+    legacy_demo_catalog: bool = False
+    collection_chromium: str | None = None
     log_level: str = "INFO"
 
     @property

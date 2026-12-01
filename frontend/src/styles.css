@@ -189,3 +189,8 @@ td.conditions { min-width: 160px; max-width: 340px; color: #4d4d4d; }
   .analysis-filter { align-items: stretch; flex-direction: column; }
   th, td { padding-inline: 12px; }
 }
+
+.review-actions { display: flex; flex-wrap: wrap; gap: .5rem; min-width: 10rem; }
+.review-actions span { width: 100%; }
+.history-observations { margin-top: 1rem; }
+.history-observations summary { cursor: pointer; margin-bottom: .75rem; }

@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Activity, BarChart3, Clock3, LayoutDashboard, List, Menu, RefreshCw, Search, Settings as SettingsIcon, Store, Tag, X, Radio } from 'lucide-react';
+import { Activity, BarChart3, Clock3, LayoutDashboard, List, Menu, RefreshCw, Search, ScanSearch, Settings as SettingsIcon, Store, Tag, X, Radio } from 'lucide-react';
 import { dataLabel, demoMode } from './api';
 import { Collection } from './collection';
+import { Reviews } from './reviews';
 import { loadCatalog, timestamp } from './data';
 import { Catalog, Detail, Overview, ProductAnalysis, Promotions, Settings, Stores } from './pages';
 import { Pending, Problem, Updated } from './ui';
@@ -14,6 +15,7 @@ const navigation = [
   { key: 'compare', label: 'Сравнение цен', icon: BarChart3 }, { key: 'history', label: 'История цен', icon: Clock3 },
   { key: 'promotions', label: 'Акции и скидки', icon: Tag }, { key: 'stores', label: 'Магазины', icon: Store },
   { key: 'collection', label: 'Сбор данных', icon: Activity },
+  { key: 'reviews', label: 'Проверка совпадений', icon: ScanSearch },
   { key: 'settings', label: 'Настройки', icon: SettingsIcon },
 ] as const;
 const currentRoute = () => window.location.hash.slice(1) || '/home';
@@ -24,7 +26,7 @@ function App() {
   const [drawer, setDrawer] = useState(false);
   const [search, setSearch] = useState('');
   const result = useData(loadCatalog, String(revision));
-  const retry = () => setRevision(value => value + 1);
+  const retry = useCallback(() => setRevision(value => value + 1), []);
   const [path, params] = route.split('?', 2);
   const [, page, rawId] = path.split('/');
   const id = /^\d+$/.test(rawId ?? '') ? Number(rawId) : undefined;
@@ -72,8 +74,8 @@ function App() {
       <main id="content" tabIndex={-1}>
         <div className="mobile-updated"><Updated value={latest} /></div>
         {dataLabel && <div className="demo-strip" role="status"><span className="demo-dot" />{dataLabel}</div>}
-        {!demoMode && catalog?.demonstrative && <div className="demo-strip" role="status"><span className="demo-dot" />Каталог содержит стартовый снимок Ситилинка: такие предложения помечены «Демо» и не являются рыночными ценами. Запустите сбор на странице «Сбор данных», чтобы получить реальные цены конкурентов.</div>}
-        {section === 'settings' ? <Settings /> : section === 'collection' ? <Collection onCollected={retry} /> : page === 'products' && id !== undefined ? <Detail id={id} revision={revision} retry={retry} /> :
+        {!demoMode && catalog?.demonstrative && <div className="demo-strip" role="status"><span className="demo-dot" />Предложения из учебных витрин отмечены «Демо». Розничные цены обновляются на странице «Сбор данных».</div>}
+        {section === 'settings' ? <Settings /> : section === 'reviews' ? <Reviews revision={revision} onDecided={retry} /> : section === 'collection' ? <Collection onCollected={retry} /> : page === 'products' && id !== undefined ? <Detail id={id} revision={revision} retry={retry} /> :
           result.status === 'loading' ? <Pending /> : result.status === 'error' ? <Problem message={result.error} retry={retry} /> : catalog && (
             section === 'catalog' ? <Catalog key={route} data={catalog} initialQuery={query} /> :
             section === 'compare' || section === 'history' ? <ProductAnalysis type={section} data={catalog} id={id} /> :

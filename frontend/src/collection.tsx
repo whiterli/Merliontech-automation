@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, Play } from 'lucide-react';
 import { api, demoMode, errorText } from './api';
 import { formatDate } from './data';
-import type { CollectionRun } from './types';
+import type { CollectionRun, CollectionStatus } from './types';
 import { Empty, Panel, Pending, Problem, StatusPill } from './ui';
 import { useData } from './useData';
 import { Title } from './pages';
@@ -16,7 +16,7 @@ function RunReport({ result }: { result: CollectionRun }) {
   return <Panel title="Результат последнего запуска" description="Отчёт вернул backend сразу после завершения сбора">
     <div className="table-wrap"><table><thead><tr><th>Источник</th><th>Статус</th><th>Запрошено</th><th>Найдено</th><th>Сохранено</th><th>Обновлено</th><th>Ошибки и ограничения</th></tr></thead>
       <tbody>{result.sources.map(source => <tr key={source.key}>
-        <td><strong>{source.store}</strong><span className="row-secondary">{source.key}</span></td>
+        <td><strong>{source.store}</strong>{source.is_demo && <span className="pill muted demo-pill">Демо</span>}<span className="row-secondary">{source.key}</span></td>
         <td><StatusPill status={source.status} /></td>
         <td>{source.products_requested}</td><td>{source.products_found}</td><td>{source.offers_saved}</td><td>{source.offers_updated}</td>
         <td className="conditions">
@@ -44,23 +44,26 @@ export function Collection({ onCollected }: { onCollected: () => void }) {
   const sources = useData(sourcesRequest, `sources:${revision}`);
   const history = useData(historyRequest, `history:${revision}`);
   const status = useData(statusRequest, `status:${tick}`);
-  const info = status.status === 'success' ? status.data : null;
+  const lastStatus = useRef<CollectionStatus | null>(null);
+  const info = status.status === 'success' ? status.data : lastStatus.current;
   const remoteRunning = !!info?.running;
   const wasRunning = useRef(false);
 
   // Пока идёт сбор, опрашиваем статус; по завершении обновляем журнал и каталог.
   useEffect(() => {
-    if (!remoteRunning) return;
+    if (demoMode) return;
     const timer = setInterval(() => setTick(value => value + 1), POLL_MS);
     return () => clearInterval(timer);
-  }, [remoteRunning]);
+  }, []);
   useEffect(() => {
-    if (wasRunning.current && !remoteRunning && status.status === 'success') {
+    if (status.status !== 'success') return;
+    lastStatus.current = status.data;
+    if (wasRunning.current && !remoteRunning) {
       setRevision(value => value + 1);
       onCollected();
     }
     wasRunning.current = remoteRunning;
-  }, [remoteRunning, status.status, onCollected]);
+  }, [remoteRunning, status, onCollected]);
 
   const busy = launching || remoteRunning;
   const nextRun = info?.jobs.find(job => job.id === 'collect-catalog-full-cycle')?.next_run_at;
@@ -102,7 +105,7 @@ export function Collection({ onCollected }: { onCollected: () => void }) {
         !sources.data.length ? <Empty title="Источники не настроены" detail="Backend не вернул ни одного источника сбора." /> :
           <div className="table-wrap"><table><thead><tr><th>Источник</th><th>Статус</th><th>Последний запуск</th><th>Найдено товаров</th><th>Ошибок</th><th>Длительность</th></tr></thead>
             <tbody>{sources.data.map(item => <tr key={item.source}>
-              <td><strong>{item.source}</strong></td>
+              <td><strong>{item.source}</strong>{item.last_run?.is_demo && <span className="pill muted demo-pill">Демо</span>}</td>
               <td><StatusPill status={item.status} /></td>
               <td className="nowrap">{item.last_run ? formatDate(item.last_run.started_at) : '—'}</td>
               <td>{item.last_run?.products_found ?? '—'}</td>
@@ -117,7 +120,7 @@ export function Collection({ onCollected }: { onCollected: () => void }) {
           <div className="table-wrap"><table><thead><tr><th>Начало</th><th>Источник</th><th>Статус</th><th>Найдено</th><th>Обновлено</th><th>Ошибок</th><th>Длительность</th><th>Сообщение</th></tr></thead>
             <tbody>{history.data.items.map(log => <tr key={log.id}>
               <td className="nowrap">{formatDate(log.started_at)}</td>
-              <td><strong>{log.source || '—'}</strong></td>
+              <td><strong>{log.source || '—'}</strong>{log.is_demo && <span className="pill muted demo-pill">Демо</span>}</td>
               <td><StatusPill status={log.status} /></td>
               <td>{log.products_found}</td><td>{log.products_updated}</td><td>{log.errors_count}</td>
               <td className="nowrap">{duration(log.duration_ms)}</td>

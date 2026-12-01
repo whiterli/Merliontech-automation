@@ -133,7 +133,7 @@ function DetailContent({ product, offers, history }: NonNullable<Awaited<ReturnT
   return <>
     <Title title={product.name} description={product.category ?? undefined} />
     <Panel title="О товаре">
-      <dl className="specs"><div><dt>Производитель</dt><dd>{product.brand || '—'}</dd></div><div><dt>Модель</dt><dd>{product.model || '—'}</dd></div><div><dt>Артикул Ситилинка</dt><dd>{product.article || '—'}</dd></div><div><dt>Цена Ситилинка</dt><dd>{money(cheapest(own.length ? own : offers))}</dd></div></dl>
+      <dl className="specs"><div><dt>Производитель</dt><dd>{product.brand || '—'}</dd></div><div><dt>Модель</dt><dd>{product.model || '—'}</dd></div><div><dt>Идентификатор товара</dt><dd>{product.article || '—'}</dd></div><div><dt>Цена Ситилинка</dt><dd>{money(cheapest(own))}</dd></div></dl>
       {specifications.length > 0 && <dl className="specs extra-specs">{specifications.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{specValue(value)}</dd></div>)}</dl>}
     </Panel>
     <Panel title="Предложения магазинов" description={offers.length === 1 ? 'Пока есть одно подтверждённое предложение' : undefined} action={<a className="button secondary" href={`#/compare/${product.id}`}>Сравнить цены <ArrowRight size={16} /></a>}>
@@ -147,9 +147,11 @@ export function ProductAnalysis({ data, id, type }: { data: CatalogData; id?: nu
   const [sort, setSort] = useState('asc');
   const product = data.products.find(item => item.id === id) ?? data.products[0];
   const offers = data.offers.filter(offer => offer.product_id === product?.id).sort((a, b) => sort === 'asc' ? a.current_price - b.current_price : b.current_price - a.current_price);
-  const low = cheapest(offers);
-  const high = offers.length ? Math.max(...offers.map(offer => offer.current_price)) : null;
-  const best = offers.filter(offer => offer.current_price === low);
+  const live = offers.filter(offer => !offer.is_demo);
+  const comparable = (live.length ? live : offers).filter(offer => offer.availability !== false);
+  const low = cheapest(comparable);
+  const high = comparable.length ? Math.max(...comparable.map(offer => offer.current_price)) : null;
+  const best = comparable.filter(offer => offer.current_price === low);
   return <>
     <Title title={type === 'compare' ? 'Сравнение цен' : 'История цен'} description={type === 'compare' ? 'Подтверждённые предложения по одной модификации товара' : 'Изменение стоимости товара по магазинам'} />
     {!product ? <Panel title="Товары"><Empty title="Каталог пока пуст" /></Panel> : <>

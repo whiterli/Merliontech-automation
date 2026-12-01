@@ -2,6 +2,7 @@ import os
 
 os.environ["DATABASE_URL"] = "sqlite:///./test_price_monitor.db"
 os.environ["SCHEDULER_ENABLED"] = "false"
+os.environ["LEGACY_DEMO_CATALOG"] = "true"
 os.environ["SEED_ON_STARTUP"] = "false"
 os.environ["LOG_LEVEL"] = "WARNING"
 

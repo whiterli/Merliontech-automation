@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { HistoryPoint, Offer } from './types';
-import { formatTick, money, number, timestamp } from './data';
+import { formatDate, formatTick, money, number, timestamp } from './data';
 import { Empty, Panel, Select } from './ui';
 
 const palette = ['#2d6bff', '#1a4fd8', '#163a8a', '#4c86ff', '#0e2f73', '#7aa2ff'];
@@ -89,29 +89,44 @@ export function PriceHistory({ history }: { history: HistoryPoint[] }) {
   const options = [7, 30, 90].filter(days => days < span);
   const start = last && options.includes(Number(period)) ? timestamp(last.recorded_at) - Number(period) * 86400000 : -Infinity;
   const points = new Map<number, { time: number } & Record<string, number>>();
-  const series = new Map<number, string>();
+  const series = new Map<string, string>();
   for (const observation of ordered) {
     const time = timestamp(observation.recorded_at);
     if (time < start) continue;
     const row: { time: number } & Record<string, number> = points.get(time) ?? { time };
-    row[`offer_${observation.offer_id}`] = observation.price;
+    const key = "offer_" + observation.offer_id + (observation.is_demo ? "_demo" : "");
+    row[key] = observation.price;
     points.set(time, row);
-    series.set(observation.offer_id, observation.store_name);
+    series.set(key, observation.store_name + (observation.is_demo ? " · Демо" : ""));
   }
   const rows = [...points.values()];
+  const observations = ordered.filter(point => timestamp(point.recorded_at) >= start).slice(-12).reverse();
+  const availabilityLabels: Record<string, string> = { in_stock: 'В наличии', out_of_stock: 'Нет в наличии' };
   const precision = rows.length > 1 && rows.at(-1)!.time - rows[0].time < 60000;
   const seconds = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'Europe/Moscow' });
   const tick = precision ? (value: number) => seconds.format(value) : formatTick;
   return <Panel title="История цен" description="Наблюдения по предложениям конкурентов · время МСК" action={options.length > 0 && <Select label="Период" change={setPeriod} value={options.includes(Number(period)) ? period : 'all'}><option value="all">Вся история</option>{options.map(days => <option key={days} value={days}>Последние {days} дн.</option>)}</Select>}>
     {!rows.length ? <Empty title="История цен пока пуста" detail="График появится после первого наблюдения." /> :
-      <div className="chart history-chart" role="img" aria-label="История цен выбранного товара"><ResponsiveContainer width="100%" height={285}>
+      <><div className="chart history-chart" role="img" aria-label="История цен выбранного товара"><ResponsiveContainer width="100%" height={285}>
         <LineChart data={rows} margin={{ top: 12, right: 26, left: 8 }}>
           {grid}<XAxis dataKey="time" type="number" scale="time" domain={['dataMin', 'dataMax']} ticks={rows.length <= 8 ? rows.map(row => row.time) : undefined} tickFormatter={tick} tick={axis} axisLine={false} tickLine={false} />
           <YAxis domain={['auto', 'auto']} tickFormatter={tickMoney} tick={axis} axisLine={false} tickLine={false} width={67} /><Legend wrapperStyle={{ fontSize: 12 }} />
           <Tooltip formatter={priceFormat} labelFormatter={value => precision ? tick(Number(value)) : timeFormat(value)} contentStyle={tool} />
-          {[...series].map(([id, store], index) => <Line key={id} dataKey={`offer_${id}`} name={Array.from(series.values()).filter(value => value === store).length > 1 ? `${store} · #${id}` : store}
+          {[...series].map(([id, store], index) => <Line key={id} dataKey={id} name={Array.from(series.values()).filter(value => value === store).length > 1 ? `${store} · #${id}` : store}
             type="linear" connectNulls stroke={palette[index % palette.length]} strokeWidth={2.5} dot={{ r: rows.length > 60 ? 0 : 4 }} isAnimationActive={false} />)}
         </LineChart>
-      </ResponsiveContainer></div>}
+      </ResponsiveContainer></div>
+      <details className="history-observations">
+        <summary>Последние наблюдения ({observations.length})</summary>
+        <div className="table-wrap"><table>
+          <thead><tr><th>Время МСК</th><th>Источник</th><th>Цена</th><th>Наличие</th></tr></thead>
+          <tbody>{observations.map(point => <tr key={point.id}>
+            <td>{formatDate(point.recorded_at)}</td>
+            <td>{point.store_name}{point.is_demo && <span className="pill muted demo-pill">Демо</span>}</td>
+            <td>{money(point.price)}{point.availability_status === 'out_of_stock' && <span className="row-secondary">Последняя известная</span>}</td>
+            <td>{availabilityLabels[point.availability_status ?? ''] ?? 'Неизвестно'}</td>
+          </tr>)}</tbody>
+        </table></div>
+      </details></>}
   </Panel>;
 }

@@ -19,6 +19,8 @@ def _money(value) -> float | None:
 def product_price_analytics(db: Session, product_id: int, *, days: int = 30) -> dict:
     offers = product_offers(db, product_id)
     competitors = [item for item in offers if not item.store.is_own]
+    real_competitors = [item for item in competitors if not item.is_demo]
+    competitors = real_competitors or competitors
     own = next((item for item in offers if item.store.is_own), None)
     competitor_prices = [item.current_price for item in competitors]
     minimum = min(competitor_prices) if competitor_prices else None
@@ -30,9 +32,10 @@ def product_price_analytics(db: Session, product_id: int, *, days: int = 30) -> 
         gap = (own_price - minimum).quantize(Decimal("0.01"))
         deviation = (gap / minimum * Decimal(100)).quantize(Decimal("0.01"))
     in_stock = [item for item in competitors if item.availability_status == "in_stock"]
-    pool = in_stock or competitors
+    pool = in_stock or [item for item in competitors if item.availability_status == "unknown"]
     best = min(pool, key=lambda item: item.current_price) if pool else None
-    series = [own] if own is not None else offers
+    selected = own or best
+    series = [selected] if selected else []
     since = utcnow() - timedelta(days=days)
     points: list[PriceHistory] = []
     if series:

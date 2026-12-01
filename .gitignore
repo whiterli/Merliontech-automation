@@ -9,3 +9,11 @@ logs/
 .idea/
 .vscode/
 uvicorn.log
+
+*.collection.lock
+
+# Team-supplied case material and local collection evidence.
+app/data/case_catalog.csv
+app/data/storefronts/
+docs/evidence/
+*.sqlite3

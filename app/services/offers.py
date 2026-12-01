@@ -2,10 +2,10 @@
 
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.models import (
@@ -493,7 +493,11 @@ def _link_match(
     )
 
 
-def upsert_offer(db: Session, payload: dict, *, preserve_missing_fields: bool = False) -> OfferUpsertResult:
+def upsert_offer(
+    db: Session, payload: dict, *, preserve_missing_fields: bool = False,
+    catalog_product: Product | None = None, is_demo: bool = False,
+    observed_at: datetime | None = None, record_observation: bool = False,
+) -> OfferUpsertResult:
     parsed = parse_offer_payload(payload)
     store = get_or_create_store(db, parsed)
     existing = db.scalar(
@@ -502,6 +506,27 @@ def upsert_offer(db: Session, payload: dict, *, preserve_missing_fields: bool = 
             CompetitorOffer.external_article == parsed.external_article,
         )
     )
+    if catalog_product is not None:
+        if existing is not None and existing.product_id != catalog_product.id:
+            raise DataValidationError("артикул источника уже связан с другим товаром")
+        if existing is None:
+            existing = db.scalar(select(CompetitorOffer).where(
+                CompetitorOffer.product_id == catalog_product.id, CompetitorOffer.store_id == store.id,
+            ))
+        if observed_at is not None and existing is not None:
+            current_time = existing.collected_at
+            if current_time.tzinfo is None:
+                current_time = current_time.replace(tzinfo=timezone.utc)
+            if observed_at <= current_time:
+                if existing.external_article != parsed.external_article:
+                    raise DataValidationError("нельзя заменить предложение более старым наблюдением")
+                return OfferUpsertResult(existing.id, catalog_product.id, store.id, False, False, False, "updated")
+        match = MatchResult(0.93, "match", ["подтверждены модель и параметры каталога"])
+        return _save_offer(
+            db, parsed, store, catalog_product, existing, created_product=False,
+            match=match, candidate_id=catalog_product.id, is_demo=is_demo,
+            observed_at=observed_at, record_observation=record_observation,
+        )
     if existing is not None:
         product = db.get(Product, existing.product_id)
         if product is None or product.merged_into_id is not None:
@@ -543,8 +568,8 @@ def upsert_offer(db: Session, payload: dict, *, preserve_missing_fields: bool = 
     )
 
 
-def mark_offer_unavailable(db: Session, payload: dict) -> None:
-    """Меняет только наличие. Цена и история остаются."""
+def mark_offer_unavailable(db: Session, payload: dict, *, record_history: bool = False) -> None:
+    """Обновляет наличие, сохраняя последнюю подтверждённую цену."""
     _, _, store_key = canonical_store(payload["store"])
     article = clean_text(payload.get("article"), limit=255)
     name = clean_text(payload.get("product_name"), limit=500)
@@ -559,8 +584,11 @@ def mark_offer_unavailable(db: Session, payload: dict) -> None:
     )
     if existing is not None and existing.availability_status != "out_of_stock":
         existing.availability_status = "out_of_stock"
+        existing.stock_quantity = 0
         existing.updated_at = utcnow()
-        existing.collected_at = utcnow()
+        existing.collected_at = existing.updated_at
+        if record_history:
+            _record_history(db, existing)
 
 
 def _save_offer(
@@ -574,13 +602,16 @@ def _save_offer(
     match: MatchResult | None,
     candidate_id: int | None,
     preserve_missing_fields: bool = False,
+    is_demo: bool = False,
+    observed_at: datetime | None = None,
+    record_observation: bool = False,
 ) -> OfferUpsertResult:
     if store.is_own:
         product.origin = "citilink"
     listing = _sync_competitor_product(db, parsed, store)
     price_changed = False
     created_offer = existing is None
-    observed_at = utcnow()
+    observed_at = observed_at or utcnow()
     if existing is None:
         existing = CompetitorOffer(
             product_id=product.id,
@@ -592,6 +623,7 @@ def _save_offer(
             discount=parsed.discount,
             availability_status=status_from_availability(parsed.availability),
             stock_quantity=parsed.stock_quantity,
+            is_demo=is_demo,
             promotion=parsed.promotion,
             promotion_description=parsed.promotion_description,
             product_url=parsed.product_url,
@@ -600,7 +632,7 @@ def _save_offer(
         )
         db.add(existing)
         db.flush()
-        _record_history(db, existing)
+        _record_history(db, existing, when=observed_at)
         price_changed = True
     else:
         if preserve_missing_fields:
@@ -617,6 +649,11 @@ def _save_offer(
         price_changed = not _same_money(existing.current_price, parsed.current_price) or not _same_money(
             existing.old_price, parsed.old_price
         )
+        availability_changed = parsed.availability is not None and (
+            existing.availability_status != status_from_availability(parsed.availability)
+        )
+        provenance_changed = existing.is_demo != is_demo
+        existing.is_demo = is_demo
         existing.product_id = product.id
         existing.competitor_product_id = listing.id
         existing.external_article = parsed.external_article
@@ -625,18 +662,19 @@ def _save_offer(
         existing.discount = parsed.discount
         if parsed.availability is not None:
             existing.availability_status = status_from_availability(parsed.availability)
-        if parsed.stock_quantity is not None:
+        if parsed.stock_quantity is not None or availability_changed:
             existing.stock_quantity = parsed.stock_quantity
         existing.promotion = parsed.promotion
-        if parsed.promotion_description is not None:
+        if parsed.promotion_description is not None or (record_observation and not preserve_missing_fields):
             existing.promotion_description = parsed.promotion_description
         if parsed.product_url:
             existing.product_url = parsed.product_url
         existing.collected_at = observed_at
         existing.updated_at = observed_at
-        if price_changed:
+        if record_observation or price_changed or availability_changed or provenance_changed:
             db.flush()
-            _record_history(db, existing)
+            _record_history(db, existing, when=observed_at)
+    listing.is_demo = is_demo
     _link_match(
         db,
         store=store,
@@ -706,10 +744,25 @@ def _reassign_offer(db: Session, offer: CompetitorOffer, target_id: int) -> None
     survivor.product_id = target_id
 
 
-def confirm_match(db: Session, match_id: int) -> ProductMatch:
+class MatchAlreadyDecidedError(ValueError):
+    """Другой запрос уже записал решение."""
+
+
+def _claim_pending_match(db: Session, match_id: int, decision: str) -> ProductMatch:
     row = db.get(ProductMatch, match_id)
     if row is None:
         raise LookupError("сопоставление не найдено")
+    result = db.execute(
+        update(ProductMatch).where(ProductMatch.id == match_id, ProductMatch.match_status == MATCH_PENDING)
+        .values(match_status=decision, verified_at=utcnow())
+    )
+    if result.rowcount != 1:
+        raise MatchAlreadyDecidedError("совпадение уже обработано")
+    return row
+
+
+def confirm_match(db: Session, match_id: int) -> ProductMatch:
+    row = _claim_pending_match(db, match_id, MATCH_CONFIRMED)
     target = resolve_product(db, row.product_id)
     if target is None or target.merged_into_id is not None:
         raise LookupError("товар не найден")
@@ -718,8 +771,20 @@ def confirm_match(db: Session, match_id: int) -> ProductMatch:
             select(CompetitorOffer).where(CompetitorOffer.competitor_product_id == row.competitor_product_id)
         ).all()
     )
-    for offer in offers:
-        _reassign_offer(db, offer, target.id)
+    if row.review_evidence:
+        payload = row.review_evidence["payload"]
+        observed = datetime.fromisoformat(row.review_evidence["observed_at"])
+        latest = db.scalar(select(CompetitorOffer).where(
+            CompetitorOffer.product_id == target.id,
+            CompetitorOffer.store_id == row.competitor_product.store_id,
+        ))
+        if latest and (latest.collected_at.replace(tzinfo=timezone.utc) if latest.collected_at.tzinfo is None
+                       else latest.collected_at) >= observed:
+            raise MatchAlreadyDecidedError("у магазина уже есть более свежее предложение")
+        upsert_offer(db, payload, catalog_product=target, observed_at=observed)
+    else:
+        for offer in offers:
+            _reassign_offer(db, offer, target.id)
     row.product_id = target.id
     row.match_status = MATCH_CONFIRMED
     row.match_method = "manual"
@@ -728,12 +793,7 @@ def confirm_match(db: Session, match_id: int) -> ProductMatch:
 
 
 def reject_match(db: Session, match_id: int) -> ProductMatch:
-    row = db.get(ProductMatch, match_id)
-    if row is None:
-        raise LookupError("сопоставление не найдено")
-    row.match_status = MATCH_REJECTED
-    row.verified_at = utcnow()
-    return row
+    return _claim_pending_match(db, match_id, MATCH_REJECTED)
 
 
 def merge_products(db: Session, source: Product, target: Product) -> None:
