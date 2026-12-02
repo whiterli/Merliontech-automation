@@ -138,6 +138,11 @@ def normalize_article(value: str | None) -> str:
     return re.sub(r"[\s_\-]+", "", text)
 
 
+def normalize_brand(value: str | None) -> str:
+    brand = normalize_text(value)
+    return {"a4tech bloody": "a4tech"}.get(brand, brand)
+
+
 def normalize_store_key(value: str | None) -> str:
     return normalize_text(value).replace(" ", "")
 
@@ -211,9 +216,12 @@ def parse_price(value, *, required: bool = False) -> Decimal | None:
         except (InvalidOperation, ValueError) as exc:
             raise DataValidationError(f"не удалось разобрать цену: {value}") from exc
 
-    if amount.is_nan() or amount <= 0 or amount > MAX_PRICE:
+    if not amount.is_finite() or amount <= 0 or amount > MAX_PRICE:
         raise DataValidationError(f"некорректная цена: {value}")
-    return amount.quantize(MONEY)
+    amount = amount.quantize(MONEY)
+    if amount == 0:
+        raise DataValidationError(f"цена округляется до нуля: {value}")
+    return amount
 
 
 def parse_discount(value) -> Decimal | None:
@@ -226,9 +234,16 @@ def parse_discount(value) -> Decimal | None:
         amount = Decimal(text)
     except (InvalidOperation, ValueError) as exc:
         raise DataValidationError(f"не удалось разобрать скидку: {value}") from exc
-    if amount < 0 or amount > 100:
+    if not amount.is_finite() or amount < 0 or amount > 100:
         raise DataValidationError(f"скидка вне диапазона 0..100: {value}")
     return amount.quantize(MONEY)
+
+
+def displayed_discount(value):
+    """Витрины показывают уменьшение цены меткой вида «−15%»."""
+    if isinstance(value, str) and value.rstrip().endswith("%"):
+        return value.lstrip().removeprefix("−").removeprefix("-")
+    return value
 
 
 def parse_stock(value) -> int | None:
@@ -240,7 +255,7 @@ def parse_stock(value) -> int | None:
         amount = Decimal(str(value).strip().replace(" ", ""))
     except (InvalidOperation, ValueError) as exc:
         raise DataValidationError(f"не удалось разобрать остаток: {value}") from exc
-    if amount < 0 or amount != amount.to_integral_value():
+    if not amount.is_finite() or amount < 0 or amount != amount.to_integral_value():
         raise DataValidationError(f"некорректный остаток: {value}")
     return int(amount)
 

@@ -1,11 +1,13 @@
-import { useCallback, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, BarChart3, Boxes, ExternalLink, Package, PackageMinus, Search, Store as StoreIcon, Tag } from 'lucide-react';
 import type { CatalogData, Offer, Product } from './types';
 import { api, apiUrl, demoMode } from './api';
-import { cheapest, filterHistory, formatDate, isCompetitor, loadProduct, money, percent, sortedUnique, timestamp } from './data';
-import { DashboardCharts, PriceHistory } from './charts';
+import { cheapest, comparisonOffers, filterHistory, formatDate, isCompetitor, loadProduct, money, percent, sortedUnique, timestamp } from './data';
 import { Changes, Empty, OffersTable, Panel, Pending, Problem, ProductSelect, Select, StatusPill } from './ui';
 import { useData } from './useData';
+
+const DashboardCharts = lazy(() => import('./charts').then(module => ({ default: module.DashboardCharts })));
+const PriceHistory = lazy(() => import('./charts').then(module => ({ default: module.PriceHistory })));
 
 export function Title({ title, description, action }: { title: string; description?: string; action?: ReactNode }) {
   return <div className="page-head"><div><h1>{title}</h1>{description && <p>{description}</p>}</div>{action}</div>;
@@ -32,16 +34,30 @@ function CollectionSummary() {
 }
 
 export function Overview({ data }: { data: CatalogData }) {
-  const discounted = new Set(data.offers.filter(offer => (offer.discount ?? 0) > 0).map(offer => offer.product_id));
-  const withOffers = new Set(data.offers.map(offer => offer.product_id));
-  const withAvailableOrUnknown = new Set(data.offers.filter(offer => offer.availability !== false).map(offer => offer.product_id));
-  const missing = data.products.filter(product => !withAvailableOrUnknown.has(product.id)).length;
-  const noOffers = data.products.filter(product => !withOffers.has(product.id)).length;
+  // KPI приходят из GET /api/overview одним запросом. В демо-режиме сводки нет,
+  // поэтому значения считаются на клиенте по тем же правилам.
+  const ov = data.overview;
+  const competitors = data.offers.filter(offer => isCompetitor(offer));
+  const live = competitors.filter(offer => !offer.is_demo);
+  const ranking = live.length ? live : competitors;
+  const fallbackDiscounts = ranking.filter(offer => (offer.discount ?? 0) > 0);
+  const fallbackMin = cheapest(comparisonOffers(competitors));
+  const fallbackBest = fallbackDiscounts.length ? Math.max(...fallbackDiscounts.map(offer => offer.discount ?? 0)) : null;
+
+  const tracked = ov?.products_tracked ?? data.products.length;
+  const offersTotal = ov?.offers_total ?? data.offers.length;
+  const storesCount = ov?.stores_with_offers ?? new Set(data.offers.map(offer => offer.store.id)).size;
+  const inStock = ov?.offers_in_stock ?? data.offers.filter(offer => offer.availability === true).length;
+  const minPrice = ov ? ov.min_competitor_price : fallbackMin;
+  const discountCount = ov?.discount_offers ?? fallbackDiscounts.length;
+  const productsWithDiscount = ov?.products_with_discount ?? new Set(fallbackDiscounts.map(offer => offer.product_id)).size;
+  const bestDiscount = ov ? ov.best_discount : fallbackBest;
+
   const cards = [
-    { label: 'Товары под наблюдением', value: data.products.length, icon: Package, tone: 'blue', context: `${sortedUnique(data.products.map(product => product.category)).length} категорий` },
-    { label: 'Найденные предложения', value: data.offers.length, icon: Boxes, tone: 'violet', context: `${new Set(data.offers.map(offer => offer.store.id)).size} магазинов с предложениями` },
-    { label: 'Товары со скидкой', value: discounted.size, icon: Tag, tone: 'mint', context: 'По последним данным магазинов' },
-    { label: 'Нет в наличии', value: missing, icon: PackageMinus, tone: 'peach', context: `Без предложений: ${noOffers} · Нет в наличии: ${missing - noOffers}` },
+    { label: 'Товары под наблюдением', value: String(tracked), icon: Package, tone: 'blue', context: `${sortedUnique(data.products.map(product => product.category)).length} категорий` },
+    { label: 'Предложения магазинов', value: String(offersTotal), icon: Boxes, tone: 'violet', context: `${storesCount} магазинов · ${inStock} в наличии` },
+    { label: 'Минимальная цена конкурента', value: money(minPrice), icon: Tag, tone: 'mint', context: minPrice == null ? 'Предложений конкурентов пока нет' : 'Лучшая цена среди конкурентов' },
+    { label: 'Обнаруженные скидки', value: String(discountCount), icon: PackageMinus, tone: 'peach', context: bestDiscount == null ? 'Скидок не найдено' : `У ${productsWithDiscount} товаров · макс. ${percent(bestDiscount)}` },
   ];
   return <>
     <Title title="Обзор рынка" description="Цены, скидки и наличие товаров у конкурентов" action={<a className="button primary" href="#/catalog">Открыть каталог <ArrowRight size={16} /></a>} />
@@ -49,7 +65,7 @@ export function Overview({ data }: { data: CatalogData }) {
       <div className={`metric-icon ${tone}`}><Icon size={19} strokeWidth={1.9} /></div><div className="metric-label">{label}</div><strong className="metric-value">{value}</strong><div className="metric-context">{context}</div>
     </section>)}</div>
     <CollectionSummary />
-    <DashboardCharts offers={data.offers} history={data.history} />
+    <Suspense fallback={<Pending />}><DashboardCharts offers={data.offers} history={data.history} serverTrend={ov?.trend} /></Suspense>
     <Changes data={data} />
   </>;
 }
@@ -65,7 +81,7 @@ function productRows(data: CatalogData): ProductRow[] {
   return data.products.map(product => {
     const offers = byProduct.get(product.id) ?? [];
     const updated = offers.reduce<string | undefined>((latest, offer) => !latest || timestamp(latest) < timestamp(offer.updated_at) ? offer.updated_at : latest, undefined);
-    return { product, price: cheapest(offers), updated };
+    return { product, price: cheapest(comparisonOffers(offers)), updated };
   });
 }
 
@@ -133,30 +149,42 @@ function DetailContent({ product, offers, history }: NonNullable<Awaited<ReturnT
   return <>
     <Title title={product.name} description={product.category ?? undefined} />
     <Panel title="О товаре">
-      <dl className="specs"><div><dt>Производитель</dt><dd>{product.brand || '—'}</dd></div><div><dt>Модель</dt><dd>{product.model || '—'}</dd></div><div><dt>Артикул Ситилинка</dt><dd>{product.article || '—'}</dd></div><div><dt>Цена Ситилинка</dt><dd>{money(cheapest(own.length ? own : offers))}</dd></div></dl>
+      <dl className="specs"><div><dt>Производитель</dt><dd>{product.brand || '—'}</dd></div><div><dt>Модель</dt><dd>{product.model || '—'}</dd></div><div><dt>Идентификатор товара</dt><dd>{product.article || '—'}</dd></div><div><dt>Цена Ситилинка</dt><dd>{money(cheapest(own))}</dd></div></dl>
       {specifications.length > 0 && <dl className="specs extra-specs">{specifications.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{specValue(value)}</dd></div>)}</dl>}
     </Panel>
     <Panel title="Предложения магазинов" description={offers.length === 1 ? 'Пока есть одно подтверждённое предложение' : undefined} action={<a className="button secondary" href={`#/compare/${product.id}`}>Сравнить цены <ArrowRight size={16} /></a>}>
       <OffersTable offers={offers} />
     </Panel>
-    <PriceHistory key={product.id} history={filterHistory(history, offers)} />
+    <Suspense fallback={<Pending />}><PriceHistory key={product.id} history={filterHistory(history, offers)} /></Suspense>
   </>;
+}
+
+function SelectedHistory({ productId }: { productId: number }) {
+  const [revision, setRevision] = useState(0);
+  const request = useCallback((signal: AbortSignal) => api.history(productId, signal), [productId]);
+  const result = useData(request, `${productId}:${revision}`);
+  if (result.status === 'loading') return <Pending />;
+  if (result.status === 'error') return <Problem message={result.error} retry={() => setRevision(value => value + 1)} />;
+  return <PriceHistory key={productId} history={result.data} />;
 }
 
 export function ProductAnalysis({ data, id, type }: { data: CatalogData; id?: number; type: 'compare' | 'history' }) {
   const [sort, setSort] = useState('asc');
   const product = data.products.find(item => item.id === id) ?? data.products[0];
   const offers = data.offers.filter(offer => offer.product_id === product?.id).sort((a, b) => sort === 'asc' ? a.current_price - b.current_price : b.current_price - a.current_price);
-  const low = cheapest(offers);
-  const high = offers.length ? Math.max(...offers.map(offer => offer.current_price)) : null;
-  const best = offers.filter(offer => offer.current_price === low);
+  const comparable = comparisonOffers(offers);
+  const low = cheapest(comparable);
+  const high = comparable.length ? Math.max(...comparable.map(offer => offer.current_price)) : null;
+  const best = comparable.filter(offer => offer.current_price === low);
   return <>
     <Title title={type === 'compare' ? 'Сравнение цен' : 'История цен'} description={type === 'compare' ? 'Подтверждённые предложения по одной модификации товара' : 'Изменение стоимости товара по магазинам'} />
     {!product ? <Panel title="Товары"><Empty title="Каталог пока пуст" /></Panel> : <>
       <div className="panel analysis-filter"><ProductSelect products={data.products} value={product.id} change={value => { window.location.hash = `#/${type}/${value}`; }} /><a className="button secondary" href={`#/products/${product.id}`}>Карточка товара <ArrowRight size={16} /></a></div>
-      {type === 'history' ? <PriceHistory key={product.id} history={filterHistory(data.history, offers)} /> : <>
+      {type === 'history' ? <Suspense fallback={<Pending />}>
+        {demoMode ? <PriceHistory key={product.id} history={filterHistory(data.history, offers)} /> : <SelectedHistory productId={product.id} />}
+      </Suspense> : <>
         <div className="metrics">
-          {[['Минимальная цена', money(low)], ['Максимальная цена', money(high)], ['Разница предложений', offers.length > 1 && high != null && low != null ? money(high - low) : '—'], ['Минимум у магазина', best.map(item => item.store.name).filter((name, index, items) => items.indexOf(name) === index).join(', ') || '—']].map(([label, value]) => <section className="metric compact-metric panel" key={label}><div className="metric-label">{label}</div><strong className="metric-value">{value}</strong></section>)}
+          {[['Минимальная цена', money(low)], ['Максимальная цена', money(high)], ['Разница предложений', comparable.length > 1 && high != null && low != null ? money(high - low) : '—'], ['Минимум у магазина', best.map(item => item.store.name).filter((name, index, items) => items.indexOf(name) === index).join(', ') || '—']].map(([label, value]) => <section className="metric compact-metric panel" key={label}><div className="metric-label">{label}</div><strong className="metric-value">{value}</strong></section>)}
         </div>
         <Panel title="Цены конкурентов" description={offers.length === 1 ? 'Найдено одно подтверждённое предложение' : undefined} action={<Select label="Сортировка" value={sort} change={setSort}><option value="asc">Сначала дешевле</option><option value="desc">Сначала дороже</option></Select>}>
           <OffersTable offers={offers} />

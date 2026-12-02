@@ -23,7 +23,7 @@ export function Panel({ title, description, children, action }: { title: string;
 }
 
 export function Select({ label, value, change, children }: { label: string; value: string; change: (value: string) => void; children: ReactNode }) {
-  return <label className="field"><span>{label}</span><select value={value} onChange={event => change(event.target.value)}>{children}</select></label>;
+  return <label className="field"><span>{label}</span><select aria-label={label} value={value} onChange={event => change(event.target.value)}>{children}</select></label>;
 }
 
 export function ProductSelect({ products, value, change }: { products: Product[]; value?: number; change: (id: number) => void }) {
@@ -33,7 +33,8 @@ export function ProductSelect({ products, value, change }: { products: Product[]
 }
 
 export function Availability({ value }: { value: boolean | null }) {
-  return <span className={`pill ${value === true ? 'green' : value === false ? 'muted' : 'neutral'}`}><i />{value === true ? 'В наличии' : value === false ? 'Нет в наличии' : 'Неизвестно'}</span>;
+  // «В наличии» — не выгода, поэтому зелёный здесь не про скидку, а про состояние.
+  return <span className={`pill ${value === true ? 'green' : value === false ? 'red' : 'neutral'}`}><i />{value === true ? 'В наличии' : value === false ? 'Нет в наличии' : 'Неизвестно'}</span>;
 }
 
 const statusMeta: Record<string, { label: string; className: string }> = {
@@ -58,16 +59,18 @@ function offerPageUrl(value: string | null) {
 }
 
 export function OffersTable({ offers, highlight = true }: { offers: Offer[]; highlight?: boolean }) {
-  const eligible = offers.filter(offer => offer.availability === true);
-  const best = (eligible.length ? eligible : offers.filter(offer => offer.availability == null))
+  const live = offers.filter(offer => !offer.is_demo);
+  const ranking = live.length ? live : offers;
+  const eligible = ranking.filter(offer => offer.availability === true);
+  const best = (eligible.length ? eligible : ranking.filter(offer => offer.availability == null))
     .reduce<Offer | undefined>((lowest, offer) => !lowest || offer.current_price < lowest.current_price ? offer : lowest, undefined);
   if (!offers.length) return <Empty title="Нет предложений конкурентов" detail="Они появятся после загрузки и сопоставления карточек." />;
   return <div className="table-wrap"><table><thead><tr><th scope="col">Магазин</th><th scope="col">Текущая цена</th><th scope="col">Цена до скидки</th><th scope="col">Скидка</th><th scope="col">Наличие</th><th scope="col">Условия акции</th><th scope="col">Обновлено</th><th scope="col"><span className="sr-only">Страница предложения</span></th></tr></thead>
     <tbody>{offers.map(offer => <tr key={offer.id} className={highlight && offer.id === best?.id ? 'best-row' : undefined}>
-      <td><strong>{offer.store.name}</strong>{offer.is_demo && <span className="pill muted demo-pill">Демо</span>}<span className="row-secondary">Арт. {offer.external_article}</span>{highlight && offer.id === best?.id && <span className="best-tag"><Star size={13} />{offer.availability ? 'Лучшая в наличии' : 'Минимальная цена'}</span>}</td>
+      <td><strong>{offer.store.name}</strong>{offer.is_demo && <span className="pill muted demo-pill">Демо</span>}<span className="row-secondary">Арт. {offer.external_article}</span>{highlight && offer.id === best?.id && <span className="best-tag"><Star size={13} />{offer.is_demo ? 'Минимум витрин кейса' : offer.availability ? 'Лучшая в наличии' : 'Минимальная цена'}</span>}</td>
       <td><strong className="nowrap">{money(offer.current_price)}</strong></td><td>{money(offer.old_price)}</td>
       <td>{offer.discount != null && offer.discount > 0 ? <span className="pill green">−{percent(offer.discount)}</span> : '—'}</td>
-      <td><Availability value={offer.availability} /></td><td className="conditions">{offer.promotion || '—'}</td>
+      <td><Availability value={offer.availability} /></td><td className="conditions">{offer.promotion_description || offer.promotion || '—'}</td>
       <td className="nowrap">{formatDate(offer.updated_at)}</td>
       <td>{offerPageUrl(offer.product_url) ? <a className="icon-link" href={offerPageUrl(offer.product_url)!} target="_blank" rel="noreferrer" aria-label={`Открыть страницу предложения в магазине ${offer.store.name}`} title="Открыть страницу предложения"><ExternalLink size={17} /></a> : '—'}</td>
     </tr>)}</tbody>
@@ -89,7 +92,7 @@ function lastChanges(offers: Offer[], history: HistoryPoint[]) {
     const points = (lookup.get(offer.id) ?? []).sort((a, b) => timestamp(a.recorded_at) - timestamp(b.recorded_at) || a.id - b.id);
     return points.slice(1).flatMap((current, index) => {
       const previous = points[index];
-      if (previous.price <= 0 || previous.price === current.price) return [];
+      if (previous.is_demo !== current.is_demo || previous.price <= 0 || previous.price === current.price) return [];
       return [{ offer, current, previous, percent: (current.price - previous.price) / previous.price * 100 }];
     });
   }).sort((a, b) => timestamp(b.current.recorded_at) - timestamp(a.current.recorded_at)).slice(0, 10);
@@ -103,8 +106,8 @@ export function Changes({ data }: { data: CatalogData }) {
       <div className="table-wrap"><table><thead><tr><th>Товар</th><th>Магазин</th><th>Предыдущая цена</th><th>Новая цена</th><th>Изменение</th><th>Время</th></tr></thead>
         <tbody>{rows.map(({ offer, current, previous, percent: delta }) => <tr key={current.id}>
           <td><a className="product-link" href={`#/products/${offer.product_id}`}>{titles.get(offer.product_id)}</a></td>
-          <td>{offer.store.name}</td><td>{money(previous.price)}</td><td>{money(current.price)}</td>
-          <td><span className={`pill ${delta < 0 ? 'green' : 'amber'}`}>{delta < 0 ? <ArrowDown size={13} /> : <ArrowUp size={13} />}{percent(Math.abs(delta))}</span></td>
+          <td>{offer.store.name}{current.is_demo && <span className="pill muted demo-pill">Демо</span>}</td><td>{money(previous.price)}</td><td>{money(current.price)}</td>
+          <td><span className={`pill ${delta < 0 ? 'green' : 'red'}`}>{delta < 0 ? <ArrowDown size={13} /> : <ArrowUp size={13} />}{percent(Math.abs(delta))}</span></td>
           <td className="nowrap">{formatDate(current.recorded_at)}</td>
         </tr>)}</tbody>
       </table></div>}

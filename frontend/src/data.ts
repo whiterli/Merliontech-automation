@@ -1,5 +1,5 @@
 import { api, demoMode } from './api';
-import type { CatalogData, Dashboard, Offer } from './types';
+import type { CatalogData, Offer } from './types';
 
 async function demo(): Promise<CatalogData> {
   const data = (await import('./demo-data.json')).default;
@@ -8,20 +8,26 @@ async function demo(): Promise<CatalogData> {
     ...data,
     products: data.products.map(product => ({ ...product, is_demo: true })),
     offers: data.offers.map(offer => ({ ...offer, product_url: null, is_demo: true })),
+    history: data.history.map(point => ({ ...point, is_demo: true })),
     demonstrative: true,
   };
 }
 
 export async function loadCatalog(signal: AbortSignal): Promise<CatalogData> {
   if (demoMode) return demo();
-  const [catalog, stores] = await Promise.all([api.products(signal), api.stores(signal)]);
-  const items: Dashboard[] = [];
-  // Keep the per-product requests bounded even when the backend catalog grows.
-  for (let offset = 0; offset < catalog.items.length; offset += 6) {
-    const group = catalog.items.slice(offset, offset + 6);
-    items.push(...await Promise.all(group.map(product => api.dashboard(product.id, signal))));
-  }
-  return { products: catalog.items, stores, offers: items.flatMap(item => item.offers), history: items.flatMap(item => item.history), demonstrative: catalog.demonstrative };
+  const [catalog, stores, overview, market] = await Promise.all([
+    api.products(signal),
+    api.stores(signal),
+    api.overview(signal),
+    api.marketFeed(signal),
+  ]);
+  return {
+    products: catalog.items,
+    stores,
+    ...market,
+    demonstrative: catalog.demonstrative,
+    overview,
+  };
 }
 
 export async function loadProduct(id: number, signal: AbortSignal) {
@@ -55,3 +61,8 @@ export const formatDate = (value: string) => dateTime.format(timestamp(value));
 export const formatTick = (value: number) => shortDateTime.format(value);
 export const sortedUnique = (values: Array<string | null>) => [...new Set(values.filter((value): value is string => !!value))].sort((a, b) => a.localeCompare(b, 'ru'));
 export const cheapest = (offers: Offer[]) => offers.length ? Math.min(...offers.map(offer => offer.current_price)) : null;
+
+export function comparisonOffers(offers: Offer[]) {
+  const live = offers.filter(offer => !offer.is_demo);
+  return (live.length ? live : offers).filter(offer => offer.availability !== false);
+}

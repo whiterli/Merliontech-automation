@@ -139,7 +139,7 @@ def test_upgrade_of_real_database_copy_keeps_counts(tmp_path):
         assert connection.execute(sa.text("SELECT COUNT(*) FROM competitor_offers")).scalar() == before_offers
         assert connection.execute(sa.text("SELECT COUNT(*) FROM price_history")).scalar() == before_history
         assert connection.execute(sa.text("SELECT price FROM competitor_offers ORDER BY id LIMIT 1")).scalar() == before_price
-        assert connection.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == "003_collection_run_details"
+        assert connection.execute(sa.text("SELECT version_num FROM alembic_version")).scalar() == "004_match_reasons"
 
 
 def test_create_all_then_upgrade_does_not_conflict(tmp_path):

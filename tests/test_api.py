@@ -154,3 +154,59 @@ def test_search_and_stores(client):
     assert stores.status_code == 200
     assert stores.json()[0]["name"] == "Ситилинк"
     assert client.get("/health").json()["status"] == "ok"
+
+
+def test_catalog_filters_match_complete_labels_and_keep_pagination(client):
+    with SessionLocal() as db:
+        seed_citilink(db)
+        db.commit()
+
+    response = client.get("/api/products", params={"brand": "apple", "category": "СМАРТФОНЫ", "store": "ситилинк"})
+    assert response.status_code == 200
+    assert response.json()["total"] == 1
+    assert response.json()["items"][0]["brand"] == "Apple"
+
+    response = client.get("/api/products", params={"category": "смартфоны", "limit": 1})
+    assert response.status_code == 200
+    assert response.json()["total"] > 1
+    assert len(response.json()["items"]) == 1
+
+    assert client.get("/api/products", params={"brand": "App"}).json()["total"] == 0
+def test_market_feed_matches_db_and_overview_uses_last_price_of_business_day(client):
+    from datetime import datetime, time, timedelta, timezone
+
+    from sqlalchemy import select
+
+    initial = client.post("/api/offers", json={**OFFER, "current_price": 1000, "old_price": 1500})
+    assert initial.status_code == 200
+    updated = client.post("/api/offers", json={**OFFER, "current_price": 1250, "old_price": 1500})
+    assert updated.status_code == 200
+    with SessionLocal() as db, db.begin():
+        last_day = datetime.now(timezone.utc).date() - timedelta(days=2)
+        midnight_msk = datetime.combine(last_day, time(21), timezone.utc)
+        for index, row in enumerate(db.scalars(select(PriceHistory).order_by(PriceHistory.id))):
+            row.recorded_at = midnight_msk + timedelta(minutes=index)
+
+    feed = client.get("/api/market-feed").json()
+    assert [offer["current_price"] for offer in feed["offers"]] == [1250]
+    assert [point["price"] for point in feed["history"]] == [1250, 1000]
+    overview = client.get("/api/overview").json()
+    assert overview["trend"] == [{"day": str(last_day + timedelta(days=1)), "price": 1250}]
+
+
+def test_review_api_exposes_reasons_and_persists_rejection(client):
+    base = {"brand": "Acme", "model": "Orion", "current_price": 500}
+    for color, store in [("Black", "Ситилинк"), ("White", "Test store")]:
+        response = client.post("/api/offers", json={**base, "product_name": f"Acme Orion {color}",
+                                                  "article": f"ORI-{color}", "store": store})
+        assert response.status_code == 200
+    pending = client.get("/api/product-matches", params={"status": "pending"}).json()
+    row, = pending
+    assert row["product_name"] == "Acme Orion Black"
+    assert row["competitor_name"] == "Acme Orion White"
+    assert row["reasons"] == ["различается цвет"]
+    response = client.post(f"/api/product-matches/{row['id']}/reject")
+    assert response.status_code == 200
+    assert response.json()["match_status"] == "rejected"
+    assert client.get("/api/product-matches", params={"status": "pending"}).json() == []
+    assert client.get("/api/products").json()["total"] == 2

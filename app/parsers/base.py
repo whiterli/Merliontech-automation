@@ -4,7 +4,12 @@ from dataclasses import dataclass, field
 
 
 class SourceError(Exception):
-    """Источник не отдал каталог. Предложение из этого не собирается."""
+    """Ошибка получения данных из источника."""
+
+    def __init__(self, message: str, *, abort_source: bool = True, outcome: str = "site_error"):
+        super().__init__(message)
+        self.abort_source = abort_source
+        self.outcome = outcome
 
 
 @dataclass(frozen=True)
@@ -23,7 +28,7 @@ class Listing:
 
     product_name: str
     article: str
-    current_price: str
+    current_price: str | None
     product_url: str
     store: str
     old_price: str | None = None
@@ -33,6 +38,10 @@ class Listing:
     specifications: dict = field(default_factory=dict)
     image_url: str | None = None
     description: str | None = None
+    is_demo: bool = False
+    promotion_description: str | None = None
+    brand: str | None = None
+    model: str | None = None
 
 
 @dataclass(frozen=True)

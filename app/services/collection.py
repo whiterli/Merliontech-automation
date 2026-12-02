@@ -10,7 +10,7 @@ from time import monotonic
 
 import httpx
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.config import CollectionProductSettings, get_settings
@@ -19,10 +19,12 @@ from app.logging_config import setup_logging
 from app.models import CollectionLog, Product, Store, utcnow
 from app.parsers.base import CatalogQuery, Listing, SourceError, SourceLimitation
 from app.parsers.http import PageFetcher
-from app.parsers.registry import UNAVAILABLE_SOURCES, limitation_by_key, parser_by_key, working_parsers
-from app.parsers.selection import choose_listing
-from app.services.normalization import DataValidationError, canonical_store, parse_price
-from app.services.offers import mark_offer_unavailable, upsert_offer
+from app.parsers.registry import limitation_by_key, parser_by_key, unavailable_sources, working_parsers
+from app.parsers.selection import choose_listing, listing_rank
+from app.services.case_catalog import case_mismatch, case_queries, seed_case_catalog
+from app.services.crud import mark_prices_demonstrative
+from app.services.normalization import DataValidationError, canonical_store, displayed_discount, normalize_article, parse_price
+from app.services.offers import mark_offer_unavailable, match_all, upsert_offer
 from app.services.parsers import CollectionSource, ProductCollection, ProductParser, ProductTarget
 from app.services.seed import load_citilink_payloads, seed_citilink
 
@@ -33,6 +35,8 @@ MAX_ERROR_DETAILS = 10
 
 
 def catalog_queries() -> list[CatalogQuery]:
+    if not get_settings().legacy_demo_catalog:
+        return case_queries()
     queries: list[CatalogQuery] = []
     for item in load_citilink_payloads():
         queries.append(
@@ -68,8 +72,8 @@ def _label(query: CatalogQuery) -> str:
 def _payload(query: CatalogQuery, listing: Listing) -> dict:
     return {
         "product_name": listing.product_name,
-        "brand": query.brand,
-        "model": query.model,
+        "brand": listing.brand or query.brand,
+        "model": listing.model or query.model,
         "article": listing.article,
         "category": query.category,
         "description": listing.description,
@@ -79,9 +83,10 @@ def _payload(query: CatalogQuery, listing: Listing) -> dict:
         "product_url": listing.product_url,
         "current_price": listing.current_price,
         "old_price": listing.old_price,
-        "discount": listing.discount,
+        "discount": displayed_discount(listing.discount),
         "availability": listing.availability,
         "promotion": listing.promotion,
+        "promotion_description": listing.promotion_description,
     }
 
 
@@ -110,23 +115,29 @@ def _finish_log(
     updated: int,
     errors: int,
     message: str | None,
+    started_at: datetime | None = None,
+    duration_ms: int | None = None,
+    checked: int | None = None,
+    outcomes: dict | None = None,
+    is_demo: bool = False,
 ) -> int:
     row = CollectionLog(
         store_id=store.id,
         source=store.name,
-        started_at=utcnow(),
+        started_at=started_at or utcnow(),
         finished_at=utcnow(),
         status=status,
         products_found=found,
         products_updated=updated,
         errors_count=errors,
         error_message=(message or None),
-        checked_count=found + errors,
+        checked_count=checked if checked is not None else found + errors,
         found_count=found,
         error_count=errors,
         error_text=(message or None),
-        outcome_counts={},
-        is_demo=False,
+        duration_ms=duration_ms,
+        outcome_counts=outcomes or {},
+        is_demo=is_demo,
     )
     db.add(row)
     db.flush()
@@ -158,94 +169,111 @@ def _record_limitation(db: Session, item: SourceLimitation) -> dict:
 
 
 def _collect_parser(db: Session, parser, queries: list[CatalogQuery]) -> dict:
+    started_at, started = utcnow(), monotonic()
     store = ensure_store(db, parser.store_name)
     found_rows: list[dict] = []
     not_found: list[str] = []
     errors: list[str] = []
     updated = 0
-    stopped = False
-    for query in queries:
+    is_demo = getattr(parser, "is_demo", False)
+    case_mode = not get_settings().legacy_demo_catalog
+    targets = getattr(parser, "targets", None)
+    category = getattr(parser, "category", None)
+    queries = [
+        query for query in queries
+        if (targets is None or query.article in targets) and (category is None or query.category == category)
+    ]
+    outcomes = dict.fromkeys(OUTCOMES + ("skipped",), 0)
+    for index, query in enumerate(queries):
         label = _label(query)
-        if stopped:
-            not_found.append(label)
-            continue
         try:
             listings = parser.search(query)
         except SourceError as exc:
-            errors.append(f"{label}: {exc}")
-            not_found.append(label)
-            stopped = True
+            outcomes[exc.outcome] += 1
+            if exc.outcome == "not_found":
+                not_found.append(label)
+            else:
+                errors.append(f"{label}: {exc}")
+            if exc.abort_source:
+                outcomes["skipped"] = len(queries) - index - 1
+                break
             continue
-        listing = choose_listing(query, listings)
+        if case_mode:
+            candidates = [(row, case_mismatch(query, row)) for row in listings]
+            matches = [row for row, reason in candidates if reason is None]
+            articles = {normalize_article(row.article) for row in matches}
+            if len(articles) > 1:
+                errors.append(f"{label}: нужна ручная проверка, несколько артикулов ({', '.join(sorted(articles))})")
+                outcomes["parse_error"] += 1
+                continue
+            listing = min(matches, key=lambda row: listing_rank(query, row), default=None)
+        else:
+            listing = choose_listing(query, listings)
         if listing is None:
             not_found.append(label)
-            logger.info("нет подходящей карточки %s в %s", label, parser.store_name)
+            if listings and case_mode:
+                details = "; ".join(f"{row.article} — {reason}" for row, reason in candidates[:5])
+                errors.append(f"{label}: комплектация не подтверждена ({details})")
+                outcomes["parse_error"] += 1
+            else:
+                outcomes["not_found"] += 1
             continue
         try:
             with db.begin_nested():
-                saved = upsert_offer(db, _payload(query, listing))
+                target = db.scalar(select(Product).where(
+                    Product.article == query.article, Product.merged_into_id.is_(None)
+                )) if case_mode else None
+                if case_mode and target is None:
+                    raise DataValidationError(f"{label}: отсутствует эталонная карточка")
+                if listing.current_price is None and listing.availability is False:
+                    mark_offer_unavailable(db, _payload(query, listing), record_history=case_mode,
+                                           catalog_product=target)
+                    outcomes["unavailable"] += 1
+                    continue
+                saved = upsert_offer(db, _payload(query, listing), catalog_product=target, is_demo=is_demo)
                 db.flush()
-        except (DataValidationError, IntegrityError, SQLAlchemyError) as exc:
-            errors.append(f"{label}: {exc.__class__.__name__}")
-            not_found.append(label)
+        except (DataValidationError, SQLAlchemyError) as exc:
+            detail = "не удалось записать предложение в БД" if isinstance(exc, SQLAlchemyError) else str(exc)
+            errors.append(f"{label}: {detail}")
+            outcomes["save_error" if isinstance(exc, SQLAlchemyError) else "parse_error"] += 1
             logger.exception("не удалось сохранить карточку %s из %s", label, parser.store_name)
             continue
-        if not saved.created_offer:
-            updated += 1
-        found_rows.append(
-            {
-                "query_article": query.article,
-                "product_name": listing.product_name,
-                "article": listing.article,
-                "price": float(parse_price(listing.current_price, required=True)),
-                "url": listing.product_url,
-                "offer_id": saved.offer_id,
-                "product_id": saved.product_id,
-                "created_offer": saved.created_offer,
-                "match_status": saved.match_status,
-            }
-        )
-    if not_found and found_rows:
-        status = "partial"
-    elif errors and not found_rows:
+        updated += int(not saved.created_offer)
+        outcomes["success"] += 1
+        found_rows.append({
+            "query_article": query.article, "product_name": listing.product_name,
+            "article": listing.article, "price": float(parse_price(listing.current_price, required=True)),
+            "url": listing.product_url or None, "offer_id": saved.offer_id,
+            "product_id": saved.product_id, "created_offer": saved.created_offer,
+            "match_status": saved.match_status,
+        })
+    status = "success"
+    if errors and not found_rows and not outcomes["unavailable"]:
         status = "failed"
-    elif not_found:
+    elif errors or not_found or outcomes["unavailable"]:
         status = "partial"
-    else:
-        status = "success"
     message = _clip(
-        ([errors[0]] if errors else [])
-        + ([f"не найдено: {', '.join(not_found)}"] if not_found else [])
+        errors[:MAX_ERROR_DETAILS] + ([f"не найдено: {', '.join(not_found)}"] if not_found else [])
     )
     log_id = _finish_log(
-        db,
-        store,
-        status=status,
-        found=len(found_rows),
-        updated=updated,
-        errors=len(not_found),
-        message=message,
+        db, store, status=status, found=len(found_rows), updated=updated,
+        errors=len(errors), message=message, started_at=started_at,
+        checked=len(queries) - outcomes["skipped"], outcomes=outcomes,
+        duration_ms=round((monotonic() - started) * 1000), is_demo=is_demo,
     )
+    if is_demo and found_rows:
+        mark_prices_demonstrative(db)
     db.commit()
     return {
-        "key": parser.key,
-        "store": store.name,
-        "status": status,
-        "products_requested": len(queries),
-        "products_found": len(found_rows),
-        "offers_saved": len(found_rows),
-        "offers_updated": updated,
-        "not_found": not_found,
-        "errors": errors,
-        "limitation": None,
-        "log_id": log_id,
-        "offers": found_rows,
+        "key": parser.key, "store": store.name, "status": status, "is_demo": is_demo,
+        "products_requested": len(queries), "products_found": len(found_rows),
+        "offers_saved": len(found_rows), "offers_updated": updated, "not_found": not_found,
+        "errors": errors, "limitation": None, "log_id": log_id, "offers": found_rows,
     }
-
 
 def collect_prices(db: Session, sources: list[str] | None = None, fetcher=None) -> dict:
     """Собирает 14 товаров Ситилинка. Повторный запуск обновляет те же предложения."""
-    requested = None if not sources else [item.strip().lower() for item in sources if item.strip()]
+    requested = list(dict.fromkeys(item.strip().lower() for item in sources or () if item.strip())) or None
     queries = catalog_queries()
     own_fetcher = fetcher is None
     if own_fetcher:
@@ -284,14 +312,21 @@ def collect_prices(db: Session, sources: list[str] | None = None, fetcher=None) 
                     db.rollback()
                     logger.exception("не удалось записать журнал падения источника %s", parser.store_name)
                 report.append(failure)
-        limitations = UNAVAILABLE_SOURCES if requested is None else []
+        limitations = unavailable_sources() if requested is None else []
         if requested is not None:
             limitations = [item for key in requested if (item := limitation_by_key(key)) is not None]
         for item in limitations:
-            report.append(_record_limitation(db, item))
+            try:
+                report.append(_record_limitation(db, item))
+            except SQLAlchemyError:
+                db.rollback()
+                logger.exception("не удалось записать ограничение источника %s", item.store_name)
+                failure = _empty_source(item.key, item.store_name, status="failed", limitation=item.reason)
+                failure["errors"].append("не удалось записать журнал в БД")
+                report.append(failure)
         if requested is not None:
             known = {parser.key for parser in parsers}
-            known.update(item.key for item in UNAVAILABLE_SOURCES)
+            known.update(item.key for item in unavailable_sources())
             for key in requested:
                 if key not in known:
                     report.append(
@@ -335,7 +370,7 @@ def _save_product(result: ProductCollection, source: str, session_factory: Calla
     try:
         with session_factory() as db, db.begin():
             if result.status == "unavailable":
-                mark_offer_unavailable(db, payload)
+                mark_offer_unavailable(db, payload, record_history=True)
             else:
                 upsert_offer(db, payload, preserve_missing_fields=True)
     except DataValidationError:
@@ -457,30 +492,36 @@ def collect_configured_sources() -> list[CollectionRun]:
 
 
 def main() -> None:
+    from app.services.collection_run import CollectionInProgressError, collection_guard
+
     parser = argparse.ArgumentParser(description="Сбор публичных цен конкурентов по 14 товарам Ситилинка")
     parser.add_argument(
         "--sources",
         default="",
-        help="Ключи через запятую: eldorado, compday. Пусто — рабочие источники и журнал недоступных.",
+        help="Ключи через запятую, например compday,mvideo. Пусто — полный список источников.",
     )
     args = parser.parse_args()
     settings = get_settings()
     setup_logging(settings.log_level)
-    ensure_schema()
-    if settings.collection_sources and not args.sources:
-        completed = collect_configured_sources()
-        if not completed:
-            logger.warning("Источники сбора не настроены в COLLECTION_SOURCES")
-        raise SystemExit(int(not completed or any(run.status != "success" or run.log_error for run in completed)))
-    db = SessionLocal()
     try:
-        if (db.scalar(select(func.count()).select_from(Product)) or 0) == 0:
-            seed_citilink(db)
-            db.commit()
+        if settings.collection_sources and not args.sources:
+            with collection_guard(trigger="cli_urls"):
+                ensure_schema()
+                completed = collect_configured_sources()
+            raise SystemExit(int(not completed or any(run.status != "success" or run.log_error for run in completed)))
         selected = [item.strip() for item in args.sources.split(",") if item.strip()] or None
-        result = collect_prices(db, sources=selected)
-    finally:
-        db.close()
+        with collection_guard(trigger="cli", sources=selected), SessionLocal() as db:
+            ensure_schema()
+            if not settings.legacy_demo_catalog:
+                seed_case_catalog(db)
+            elif (db.scalar(select(func.count()).select_from(Product)) or 0) == 0:
+                seed_citilink(db)
+            db.commit()
+            result = collect_prices(db, sources=selected)
+            match_all(db)
+            db.commit()
+    except CollectionInProgressError as exc:
+        raise SystemExit(str(exc)) from exc
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

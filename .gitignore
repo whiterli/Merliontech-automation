@@ -5,7 +5,10 @@ __pycache__/
 .mypy_cache/
 .env
 *.db
+*.collection.lock
 logs/
 .idea/
 .vscode/
 uvicorn.log
+/app/data/case_catalog.csv
+/app/data/storefronts/

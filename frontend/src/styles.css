@@ -12,7 +12,12 @@
   --dim: #808080;
   --line: #e6e6e6;
   --side: 232px;
-  --red: #ff3333;
+  /* Скидка и снижение цены — выгода для покупателя, поэтому зелёный.
+     Рост цены и предупреждение — красный. Раньше зелёный указывал на --red,
+     из-за чего «−15%» и «В наличии» рисовались красным. */
+  --green: #14804a;
+  --amber: #9a5c00;
+  --red: #d32029;
 }
 
 body { margin: 0; min-width: 320px; background: #fff; }
@@ -62,6 +67,8 @@ main:focus { outline: none; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
 .page-head h1 { font-size: 32px; font-weight: 750; letter-spacing: -.03em; line-height: 1.15; }
 .page-head p { font-size: 15px; color: #808080; margin-top: 6px; }
+.collection-actions { display: flex; align-items: flex-end; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+.review-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .button { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 8px 16px; border-radius: 12px; border: 0; font-size: 14px; font-weight: 700; white-space: nowrap; }
 .button.primary { background: #2d6bff; color: #fff; }
@@ -124,9 +131,10 @@ td.conditions { min-width: 160px; max-width: 340px; color: #4d4d4d; }
 .nowrap { white-space: nowrap; }
 .pill { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 13px; font-weight: 750; padding: 2px 0; border-radius: 0; background: transparent; }
 .pill i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.pill.green { color: var(--red); }
+.pill.green { color: var(--green); }
 .pill.neutral, .pill.muted { color: #808080; }
-.pill.amber { color: var(--red); }
+.pill.amber { color: var(--amber); }
+.pill.red { color: var(--red); }
 .best-tag { display: flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 12px; font-weight: 750; color: #111; }
 .icon-link, .icon-button { display: inline-grid; width: 34px; height: 34px; place-items: center; color: #2d6bff; border-radius: 10px; background: transparent; border: 0; }
 .icon-link:hover, .icon-button:hover { background: #e8f0ff; }
@@ -183,6 +191,7 @@ td.conditions { min-width: 160px; max-width: 340px; color: #4d4d4d; }
   main { padding: 12px 12px 32px; }
   .page-head { align-items: flex-start; flex-direction: column; }
   .page-head h1 { font-size: 26px; }
+  .collection-actions { justify-content: flex-start; }
   .panel-head { padding: 16px 14px 8px; flex-wrap: wrap; }
   .filters { padding: 4px 14px 14px; }
   .filters .field, .filters .field.grow { flex: 1 1 100%; }

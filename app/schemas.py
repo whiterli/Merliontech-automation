@@ -64,7 +64,14 @@ class HistoryPointOut(BaseModel):
     store_name: str
     price: float
     old_price: float | None = None
+    availability_status: str | None = None
+    is_demo: bool = False
     recorded_at: datetime
+
+
+class MarketFeedOut(BaseModel):
+    offers: list[OfferOut]
+    history: list[HistoryPointOut]
 
 
 class OfferIn(BaseModel):
@@ -143,9 +150,13 @@ class ProductMatchOut(BaseModel):
     product_id: int
     competitor_product_id: int
     store_name: str
+    product_name: str
+    competitor_name: str
+    competitor_article: str
     match_score: float
     match_method: str
     match_status: str
+    reasons: list[str] = Field(default_factory=list)
     created_at: datetime
     verified_at: datetime | None = None
 
@@ -198,6 +209,7 @@ class CollectedOfferOut(BaseModel):
 
 
 class SourceRunOut(BaseModel):
+    is_demo: bool = False
     key: str
     store: str
     status: str
@@ -267,6 +279,12 @@ class CurrentRunOut(BaseModel):
     sources: list[str] | None = None
 
 
+class CatalogSourceOut(BaseModel):
+    key: str
+    name: str
+    is_demo: bool = False
+
+
 class SchedulerJobOut(BaseModel):
     id: str
     next_run_at: datetime | None = None
@@ -279,3 +297,40 @@ class CollectionStatusOut(BaseModel):
     parsers_interval_minutes: int
     jobs: list[SchedulerJobOut] = Field(default_factory=list)
     last_run: CollectionLogOut | None = None
+    catalog_sources: list[CatalogSourceOut] = Field(default_factory=list)
+
+
+class TrendPointOut(BaseModel):
+    day: str
+    price: float | None = None
+
+
+class AvailabilityBreakdownOut(BaseModel):
+    in_stock: int = 0
+    out_of_stock: int = 0
+    unknown: int = 0
+
+
+class CatalogOverviewOut(BaseModel):
+    """KPI главной страницы. Считается на сервере одним проходом."""
+
+    products_tracked: int = 0
+    products_with_offers: int = 0
+    stores_with_offers: int = 0
+    offers_total: int = 0
+    offers_in_stock: int = 0
+    discount_offers: int = 0
+    products_with_discount: int = 0
+    best_discount: float | None = None
+    min_competitor_price: float | None = None
+    last_collected_at: datetime | None = None
+    availability: AvailabilityBreakdownOut = Field(default_factory=AvailabilityBreakdownOut)
+    trend_days: int = 30
+    trend: list[TrendPointOut] = Field(default_factory=list)
+
+    @field_validator("last_collected_at")
+    @classmethod
+    def retain_utc_offset(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value

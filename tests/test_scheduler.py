@@ -174,3 +174,21 @@ def test_scheduler_starts_and_stops_gracefully(monkeypatch):
     finally:
         scheduler_module.shutdown_scheduler()
     assert scheduler_module.scheduler_jobs() == []
+def test_database_guard_blocks_a_second_process_even_with_an_independent_engine(client):
+    import subprocess
+    import sys
+
+    code = """
+from app.services.collection_run import CollectionInProgressError, collection_guard
+try:
+    with collection_guard(trigger='another_process'):
+        raise SystemExit(4)
+except CollectionInProgressError:
+    pass
+"""
+    with collection_run.collection_guard(trigger="test"):
+        result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=10)
+        assert result.returncode == 0, result.stderr
+
+    with collection_run.collection_guard(trigger="after_release"):
+        assert current_run()["trigger"] == "after_release"

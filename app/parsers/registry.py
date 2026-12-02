@@ -1,5 +1,10 @@
 """Рабочие адаптеры и источники, которые публично каталог не отдают."""
 
+from pathlib import Path
+
+from app.config import get_settings
+from app.parsers.catalog_retail import CompdayCards, MvideoCards
+from app.parsers.case_html import CaseStorefront, SOURCES
 from app.parsers.base import SourceLimitation
 from app.parsers.compday import CompdayParser
 from app.parsers.eldorado import EldoradoParser
@@ -65,7 +70,10 @@ UNAVAILABLE_SOURCES: tuple[SourceLimitation, ...] = (
 
 
 def working_parsers(fetcher) -> list:
-    return [EldoradoParser(fetcher), CompdayParser(fetcher)]
+    if get_settings().legacy_demo_catalog:
+        return [EldoradoParser(fetcher), CompdayParser(fetcher)]
+    directory = Path(__file__).resolve().parents[1] / "data" / "storefronts"
+    return [*[CaseStorefront(directory, key) for key in SOURCES], CompdayCards(fetcher), MvideoCards(fetcher)]
 
 
 def parser_by_key(fetcher, key: str):
@@ -75,8 +83,17 @@ def parser_by_key(fetcher, key: str):
     return None
 
 
+def unavailable_sources():
+    if get_settings().legacy_demo_catalog:
+        return UNAVAILABLE_SOURCES
+    return tuple(src for src in UNAVAILABLE_SOURCES if src.key != "mvideo") + (
+        SourceLimitation("eldorado", "Эльдорадо", "https://www.eldorado.ru",
+                         "Поиск исключён в robots.txt. Розничная цена по проверенным прямым карточкам не подтверждена."),
+    )
+
+
 def limitation_by_key(key: str) -> SourceLimitation | None:
-    for item in UNAVAILABLE_SOURCES:
+    for item in unavailable_sources():
         if item.key == key:
             return item
     return None

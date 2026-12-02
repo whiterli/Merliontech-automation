@@ -24,6 +24,7 @@ export interface Offer {
   discount: number | null;
   availability: boolean | null;
   promotion: string | null;
+  promotion_description?: string | null;
   product_url: string | null;
   is_demo: boolean;
   updated_at: string;
@@ -35,6 +36,8 @@ export interface HistoryPoint {
   price: number;
   old_price: number | null;
   recorded_at: string;
+  is_demo?: boolean;
+  availability_status?: string | null;
 }
 export interface Analytics {
   offers_count: number;
@@ -59,6 +62,26 @@ export interface CatalogData {
   offers: Offer[];
   history: HistoryPoint[];
   demonstrative: boolean;
+  // Сводка главной. Необязательна: в демо-режиме считается на клиенте.
+  overview?: CatalogOverview;
+}
+// KPI главной страницы: считаются на сервере одним запросом GET /api/overview.
+export interface TrendPoint { day: string; price: number | null }
+export interface AvailabilityBreakdown { in_stock: number; out_of_stock: number; unknown: number }
+export interface CatalogOverview {
+  products_tracked: number;
+  products_with_offers: number;
+  stores_with_offers: number;
+  offers_total: number;
+  offers_in_stock: number;
+  discount_offers: number;
+  products_with_discount: number;
+  best_discount: number | null;
+  min_competitor_price: number | null;
+  last_collected_at: string | null;
+  availability: AvailabilityBreakdown;
+  trend_days: number;
+  trend: TrendPoint[];
 }
 // Mirrors the collection schemas in app/schemas.py at the repository root.
 export interface CollectionLog {
@@ -79,6 +102,7 @@ export interface CollectionHistory { items: CollectionLog[]; total: number; limi
 export interface CollectionSource { source: string; status: 'success' | 'partial' | 'failed' | 'never_run'; last_run: CollectionLog | null }
 export interface CollectedOffer { query_article: string | null; product_name: string; article: string; price: number; url: string | null; offer_id: number; product_id: number; created_offer: boolean; match_status: string }
 export interface SourceRun {
+  is_demo: boolean;
   key: string;
   store: string;
   status: string;
@@ -93,6 +117,16 @@ export interface SourceRun {
   offers: CollectedOffer[];
 }
 export interface CollectionRun { sources: SourceRun[] }
+export interface ReviewMatch {
+  id: number;
+  product_id: number;
+  product_name: string;
+  competitor_name: string;
+  competitor_article: string;
+  store_name: string;
+  match_score: number;
+  reasons: string[];
+}
 export interface SchedulerJob { id: string; next_run_at: string | null }
 export interface CollectionStatus {
   running: boolean;
@@ -101,4 +135,5 @@ export interface CollectionStatus {
   parsers_interval_minutes: number;
   jobs: SchedulerJob[];
   last_run: CollectionLog | null;
+  catalog_sources: Array<{ key: string; name: string; is_demo: boolean }>;
 }

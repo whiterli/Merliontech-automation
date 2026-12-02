@@ -19,9 +19,12 @@ from app.models import (
     Store,
     availability_from_status,
 )
+from app.parsers.registry import working_parsers
 from app.schemas import (
     AnalyticsOut,
     AvailabilitySummaryOut,
+    CatalogOverviewOut,
+    CatalogSourceOut,
     CollectionHistoryOut,
     CollectionLogOut,
     CollectionRunOut,
@@ -32,6 +35,7 @@ from app.schemas import (
     DashboardOut,
     DiscountRowOut,
     HistoryPointOut,
+    MarketFeedOut,
     MatchingOut,
     OfferIn,
     OfferOut,
@@ -44,7 +48,8 @@ from app.schemas import (
     ReviewOut,
     StoreOut,
 )
-from app.services.collection_run import CollectionInProgressError, current_run, run_full_cycle
+from app.services.collection_run import CollectionInProgressError, collection_guard, current_run, run_full_cycle
+from app.services.case_catalog import InvalidCaseCatalog
 from app.services.analytics import (
     availability_summary,
     largest_discounts,
@@ -53,6 +58,7 @@ from app.services.analytics import (
 )
 from app.services.crud import prices_are_demonstrative
 from app.services.normalization import DataValidationError, normalize_store_key, normalize_text
+from app.services.overview import catalog_overview, market_feed
 from app.services.offers import (
     confirm_match,
     match_all,
@@ -78,10 +84,18 @@ def _like(value: str) -> str:
     return f"%{escaped}%"
 
 
+def _matching_labels(db: Session, column, value: str) -> list[str]:
+    """Apply the same Unicode normalization on SQLite and PostgreSQL."""
+    target = normalize_text(value)
+    labels = db.scalars(select(column).where(column.is_not(None)).distinct())
+    return [label for label in labels if normalize_text(label) == target]
+
+
 def _product_out(product: Product, offers: list[CompetitorOffer] | None = None) -> ProductOut:
     rows = offers if offers is not None else list(product.offers or [])
-    prices = [float(item.current_price) for item in rows]
-    discounts = [float(item.discount) for item in rows if item.discount is not None]
+    ranking = [item for item in rows if not item.is_demo] or rows
+    prices = [float(item.current_price) for item in ranking]
+    discounts = [float(item.discount) for item in ranking if item.discount is not None]
     return ProductOut(
         id=product.id,
         name=product.name,
@@ -127,6 +141,8 @@ def _history_out(item) -> HistoryPointOut:
         store_name=item.offer.store.name,
         price=float(item.price),
         old_price=_money(item.old_price),
+        availability_status=item.availability_status,
+        is_demo=item.is_demo,
         recorded_at=item.recorded_at,
     )
 
@@ -152,19 +168,24 @@ def list_products(
     if q:
         stmt = stmt.where(Product.search_text.like(_like(q), escape="\\"))
     if brand:
-        stmt = stmt.where(Product.search_text.like(_like(brand), escape="\\"))
+        stmt = stmt.where(Product.brand.in_(_matching_labels(db, Product.brand, brand)))
     if category:
-        stmt = stmt.where(Product.search_text.like(_like(category), escape="\\"))
+        stmt = stmt.where(Product.category.in_(_matching_labels(db, Product.category, category)))
     if store:
-        stmt = (
-            stmt.join(CompetitorOffer, CompetitorOffer.product_id == Product.id)
+        store_offer_exists = (
+            select(CompetitorOffer.id)
             .join(Store, Store.id == CompetitorOffer.store_id)
-            .where(Store.normalized_name == normalize_store_key(store))
+            .where(
+                CompetitorOffer.product_id == Product.id,
+                Store.normalized_name == normalize_store_key(store),
+            )
+            .exists()
         )
-    total = db.scalar(select(func.count()).select_from(stmt.distinct().subquery())) or 0
+        stmt = stmt.where(store_offer_exists)
+    total = db.scalar(stmt.with_only_columns(func.count())) or 0
     products = list(
         db.scalars(
-            stmt.options(selectinload(Product.offers)).distinct().order_by(Product.id).limit(limit).offset(offset)
+            stmt.options(selectinload(Product.offers)).order_by(Product.id).limit(limit).offset(offset)
         ).all()
     )
     return ProductListOut(
@@ -195,10 +216,28 @@ def get_history(product_id: int, db: Session = Depends(get_db)) -> list[HistoryP
     return [_history_out(item) for item in product_history(db, product.id)]
 
 
+@router.get("/overview", response_model=CatalogOverviewOut, tags=["analytics"])
+def get_overview(
+    days: int = Query(default=30, ge=1, le=365),
+    db: Session = Depends(get_db),
+) -> CatalogOverviewOut:
+    """KPI главной страницы и динамика средней цены за период.
+
+    Один запрос вместо обхода `/api/dashboard/{id}` по каждому товару.
+    """
+    return CatalogOverviewOut.model_validate(catalog_overview(db, days=days))
+
+
 @router.get("/stores", response_model=list[StoreOut], tags=["stores"])
 def list_stores(db: Session = Depends(get_db)) -> list[StoreOut]:
     stores = db.scalars(select(Store).order_by(Store.name)).all()
     return [StoreOut.model_validate(item) for item in stores]
+
+
+@router.get("/market-feed", response_model=MarketFeedOut, tags=["analytics"])
+def get_market_feed(db: Session = Depends(get_db)) -> MarketFeedOut:
+    offers, history = market_feed(db)
+    return MarketFeedOut(offers=[_offer_out(row) for row in offers], history=[_history_out(row) for row in history])
 
 
 @router.post("/offers", response_model=OfferWriteOut, tags=["offers"])
@@ -234,8 +273,11 @@ def create_offer(payload: OfferIn, db: Session = Depends(get_db)) -> OfferWriteO
 @router.post("/matching", response_model=MatchingOut, tags=["matching"])
 def run_matching(db: Session = Depends(get_db)) -> MatchingOut:
     try:
-        result = match_all(db)
-        db.commit()
+        with collection_guard(trigger="manual_matching"):
+            result = match_all(db)
+            db.commit()
+    except CollectionInProgressError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except SQLAlchemyError as exc:
         db.rollback()
         logger.exception("сопоставление завершилось ошибкой")
@@ -264,15 +306,18 @@ def list_reviews(db: Session = Depends(get_db)) -> list[ReviewOut]:
 def _analytics(offers: list[CompetitorOffer], history: list) -> AnalyticsOut:
     if not offers:
         return AnalyticsOut(offers_count=0, in_stock_count=0)
-    prices = [float(item.current_price) for item in offers]
-    discounts = [float(item.discount) for item in offers if item.discount is not None]
+    ranking = [item for item in offers if not item.is_demo] or offers
+    prices = [float(item.current_price) for item in ranking]
+    discounts = [float(item.discount) for item in ranking if item.discount is not None]
     available = [item for item in offers if item.availability_status == "in_stock"]
-    pool = available or offers
-    best = min(pool, key=lambda item: item.current_price)
+    pool = [item for item in ranking if item.availability_status == "in_stock"] or [
+        item for item in ranking if item.availability_status == "unknown"
+    ]
+    best = min(pool, key=lambda item: item.current_price) if pool else None
     by_offer: dict[int, list] = defaultdict(list)
     for point in history:
         by_offer[point.offer_id].append(point)
-    points = by_offer.get(best.id, [])
+    points = by_offer.get(best.id, []) if best else []
     change = None
     if len(points) >= 2:
         change = float(points[-1].price) - float(points[-2].price)
@@ -283,8 +328,8 @@ def _analytics(offers: list[CompetitorOffer], history: list) -> AnalyticsOut:
         max_price=max(prices),
         avg_price=round(sum(prices) / len(prices), 2),
         max_discount=max(discounts) if discounts else None,
-        best_offer_id=best.id,
-        best_store=best.store.name,
+        best_offer_id=best.id if best else None,
+        best_store=best.store.name if best else None,
         price_change=change,
     )
 
@@ -308,9 +353,13 @@ def _match_out(row: ProductMatch) -> ProductMatchOut:
         product_id=row.product_id,
         competitor_product_id=row.competitor_product_id,
         store_name=row.competitor_product.store.name,
+        product_name=row.product.name,
+        competitor_name=row.competitor_product.name,
+        competitor_article=row.competitor_product.article,
         match_score=float(row.match_score),
         match_method=row.match_method,
         match_status=row.match_status,
+        reasons=row.reasons,
         created_at=row.created_at,
         verified_at=row.verified_at,
     )
@@ -348,6 +397,7 @@ def list_product_matches(
     db: Session = Depends(get_db),
 ) -> list[ProductMatchOut]:
     stmt = select(ProductMatch).options(
+        selectinload(ProductMatch.product),
         selectinload(ProductMatch.competitor_product).selectinload(CompetitorProduct.store)
     )
     if product_id is not None:
@@ -361,9 +411,11 @@ def list_product_matches(
 @router.post("/product-matches/{match_id}/confirm", response_model=ProductMatchOut, tags=["matching"])
 def confirm_product_match(match_id: int, db: Session = Depends(get_db)) -> ProductMatchOut:
     try:
-        row = confirm_match(db, match_id)
-        db.commit()
-        db.refresh(row)
+        with collection_guard(trigger="manual_matching"):
+            confirm_match(db, match_id)
+            db.commit()
+    except CollectionInProgressError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except LookupError as exc:
         db.rollback()
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -382,8 +434,11 @@ def confirm_product_match(match_id: int, db: Session = Depends(get_db)) -> Produ
 @router.post("/product-matches/{match_id}/reject", response_model=ProductMatchOut, tags=["matching"])
 def reject_product_match(match_id: int, db: Session = Depends(get_db)) -> ProductMatchOut:
     try:
-        row = reject_match(db, match_id)
-        db.commit()
+        with collection_guard(trigger="manual_matching"):
+            reject_match(db, match_id)
+            db.commit()
+    except CollectionInProgressError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except LookupError as exc:
         db.rollback()
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -401,7 +456,7 @@ def reject_product_match(match_id: int, db: Session = Depends(get_db)) -> Produc
 
 @router.post("/collection/run", response_model=CollectionRunOut, tags=["collection"])
 def run_collection(
-    sources: str | None = Query(default=None, description="Ключи через запятую: eldorado, compday"),
+    sources: str | None = Query(default=None, description="Ключи через запятую: mvideo, compday, technomarket, phone, byte_harbor, mouse_store, klava_shop"),
 ) -> CollectionRunOut:
     """Ручной запуск полного цикла: сбор → сопоставление.
 
@@ -413,6 +468,9 @@ def run_collection(
         result = run_full_cycle(sources=selected, trigger="manual")
     except CollectionInProgressError as exc:
         raise HTTPException(status_code=409, detail="сбор уже выполняется") from exc
+    except (FileNotFoundError, InvalidCaseCatalog) as exc:
+        logger.warning("сбор не запущен: %s", exc)
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except SQLAlchemyError as exc:
         logger.exception("сбор цен не записан")
         raise HTTPException(status_code=500, detail="не удалось сохранить результат сбора") from exc
@@ -436,6 +494,10 @@ def collection_status(db: Session = Depends(get_db)) -> CollectionStatusOut:
         parsers_interval_minutes=settings.collection_parsers_interval_minutes,
         jobs=[SchedulerJobOut.model_validate(item) for item in scheduler_jobs()],
         last_run=CollectionLogOut.model_validate(last) if last is not None else None,
+        catalog_sources=[
+            CatalogSourceOut(key=parser.key, name=parser.store_name, is_demo=getattr(parser, "is_demo", False))
+            for parser in working_parsers(None)
+        ],
     )
 
 

@@ -5,8 +5,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 
 from app.config import get_settings
 from app.database import SessionLocal
-from app.services.collection import collect_configured_sources
-from app.services.collection_run import CollectionInProgressError, run_full_cycle
+from app.services.collection_run import CollectionInProgressError, collection_guard, run_configured_collection, run_full_cycle
 from app.services.offers import match_all
 
 logger = logging.getLogger(__name__)
@@ -19,26 +18,27 @@ JOB_KWARGS = {"max_instances": 1, "coalesce": True, "misfire_grace_time": 300}
 
 
 def _matching_job() -> None:
-    db = SessionLocal()
     try:
-        result = match_all(db)
-        db.commit()
+        with collection_guard(trigger="scheduled_matching"), SessionLocal() as db, db.begin():
+            result = match_all(db)
         logger.info(
             "плановое сопоставление: проверено %s, слито %s, на проверке %s",
             result["checked"],
             len(result["merged"]),
             len(result["pending"]),
         )
+    except CollectionInProgressError:
+        logger.info("плановое сопоставление пропущено: сбор уже выполняется")
     except Exception:
-        db.rollback()
         logger.exception("плановое сопоставление завершилось ошибкой")
-    finally:
-        db.close()
 
 
 def _collection_job() -> None:
     try:
-        runs = collect_configured_sources()
+        runs = run_configured_collection(trigger="scheduled_urls")
+    except CollectionInProgressError:
+        logger.info("плановый сбор по URL пропущен: сбор уже выполняется")
+        return
     except Exception:
         logger.exception("плановый сбор карточек завершился ошибкой")
         return

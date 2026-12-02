@@ -1,6 +1,6 @@
 # Модель данных
 
-Хранилище — PostgreSQL в общем контуре и SQLite для локального запуска. Схема одна, её создаёт старт приложения и миграция Alembic `001_initial`.
+Хранилище поддерживает PostgreSQL и SQLite. При старте приложения Alembic приводит базу к `004_match_reasons`. Существующие связи после обновления получают пустой список причин. Новые решения записывают причины в `product_matches.reasons`.
 
 ## Сущности
 
@@ -70,13 +70,17 @@
 | status | `pending`, после слияния — `merged` |
 | created_at | Когда пара попала в очередь |
 
-## Связи
+## Связи хранения наблюдений
 
-```text
-stores 1—* competitor_offers *—1 products
-products 1—0..1 products        (merged_into_id)
-competitor_offers 1—* price_history
-products *—* products           через match_reviews
+```mermaid
+erDiagram
+    PRODUCT ||--o{ OFFER : "имеет"
+    STORE ||--o{ OFFER : "публикует"
+    STORE ||--o{ SOURCE_CARD : "содержит"
+    SOURCE_CARD o|--o{ OFFER : "описана в"
+    OFFER ||--o{ PRICE_HISTORY : "даёт"
 ```
 
-Цены в API отдаются числом. В базе они десятичные, чтобы «50 000,50» не превращалось в двоичную ошибку float до проверки.
+`PRODUCT` соответствует `products`, `SOURCE_CARD` — `competitor_products`, `OFFER` — `competitor_offers`. `product_matches` связывает товар с карточкой источника и хранит балл, метод, причины и состояние решения. `match_reviews` хранит кандидатов между карточками каталога. `collection_logs` хранит результаты проходов по источникам.
+
+Цены проверяются как `Decimal` и хранятся в `NUMERIC`. В JSON API они представлены числом. В истории также есть скидка, наличие и признак `is_demo`.
