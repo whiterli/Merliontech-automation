@@ -1,11 +1,13 @@
-import { useCallback, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, BarChart3, Boxes, ExternalLink, Package, PackageMinus, Search, Store as StoreIcon, Tag } from 'lucide-react';
 import type { CatalogData, Offer, Product } from './types';
 import { api, apiUrl, demoMode } from './api';
-import { cheapest, filterHistory, formatDate, isCompetitor, loadProduct, money, percent, sortedUnique, timestamp } from './data';
-import { DashboardCharts, PriceHistory } from './charts';
+import { cheapest, comparisonOffers, filterHistory, formatDate, isCompetitor, loadProduct, money, percent, sortedUnique, timestamp } from './data';
 import { Changes, Empty, OffersTable, Panel, Pending, Problem, ProductSelect, Select, StatusPill } from './ui';
 import { useData } from './useData';
+
+const DashboardCharts = lazy(() => import('./charts').then(module => ({ default: module.DashboardCharts })));
+const PriceHistory = lazy(() => import('./charts').then(module => ({ default: module.PriceHistory })));
 
 export function Title({ title, description, action }: { title: string; description?: string; action?: ReactNode }) {
   return <div className="page-head"><div><h1>{title}</h1>{description && <p>{description}</p>}</div>{action}</div>;
@@ -39,7 +41,7 @@ export function Overview({ data }: { data: CatalogData }) {
   const live = competitors.filter(offer => !offer.is_demo);
   const ranking = live.length ? live : competitors;
   const fallbackDiscounts = ranking.filter(offer => (offer.discount ?? 0) > 0);
-  const fallbackMin = ranking.length ? Math.min(...ranking.map(offer => offer.current_price)) : null;
+  const fallbackMin = cheapest(comparisonOffers(competitors));
   const fallbackBest = fallbackDiscounts.length ? Math.max(...fallbackDiscounts.map(offer => offer.discount ?? 0)) : null;
 
   const tracked = ov?.products_tracked ?? data.products.length;
@@ -53,7 +55,7 @@ export function Overview({ data }: { data: CatalogData }) {
 
   const cards = [
     { label: 'Товары под наблюдением', value: String(tracked), icon: Package, tone: 'blue', context: `${sortedUnique(data.products.map(product => product.category)).length} категорий` },
-    { label: 'Предложения конкурентов', value: String(offersTotal), icon: Boxes, tone: 'violet', context: `${storesCount} магазинов · ${inStock} в наличии` },
+    { label: 'Предложения магазинов', value: String(offersTotal), icon: Boxes, tone: 'violet', context: `${storesCount} магазинов · ${inStock} в наличии` },
     { label: 'Минимальная цена конкурента', value: money(minPrice), icon: Tag, tone: 'mint', context: minPrice == null ? 'Предложений конкурентов пока нет' : 'Лучшая цена среди конкурентов' },
     { label: 'Обнаруженные скидки', value: String(discountCount), icon: PackageMinus, tone: 'peach', context: bestDiscount == null ? 'Скидок не найдено' : `У ${productsWithDiscount} товаров · макс. ${percent(bestDiscount)}` },
   ];
@@ -63,7 +65,7 @@ export function Overview({ data }: { data: CatalogData }) {
       <div className={`metric-icon ${tone}`}><Icon size={19} strokeWidth={1.9} /></div><div className="metric-label">{label}</div><strong className="metric-value">{value}</strong><div className="metric-context">{context}</div>
     </section>)}</div>
     <CollectionSummary />
-    <DashboardCharts offers={data.offers} history={data.history} />
+    <Suspense fallback={<Pending />}><DashboardCharts offers={data.offers} history={data.history} serverTrend={ov?.trend} /></Suspense>
     <Changes data={data} />
   </>;
 }
@@ -79,7 +81,7 @@ function productRows(data: CatalogData): ProductRow[] {
   return data.products.map(product => {
     const offers = byProduct.get(product.id) ?? [];
     const updated = offers.reduce<string | undefined>((latest, offer) => !latest || timestamp(latest) < timestamp(offer.updated_at) ? offer.updated_at : latest, undefined);
-    return { product, price: cheapest(offers), updated };
+    return { product, price: cheapest(comparisonOffers(offers)), updated };
   });
 }
 
@@ -153,16 +155,24 @@ function DetailContent({ product, offers, history }: NonNullable<Awaited<ReturnT
     <Panel title="Предложения магазинов" description={offers.length === 1 ? 'Пока есть одно подтверждённое предложение' : undefined} action={<a className="button secondary" href={`#/compare/${product.id}`}>Сравнить цены <ArrowRight size={16} /></a>}>
       <OffersTable offers={offers} />
     </Panel>
-    <PriceHistory key={product.id} history={filterHistory(history, offers)} />
+    <Suspense fallback={<Pending />}><PriceHistory key={product.id} history={filterHistory(history, offers)} /></Suspense>
   </>;
+}
+
+function SelectedHistory({ productId }: { productId: number }) {
+  const [revision, setRevision] = useState(0);
+  const request = useCallback((signal: AbortSignal) => api.history(productId, signal), [productId]);
+  const result = useData(request, `${productId}:${revision}`);
+  if (result.status === 'loading') return <Pending />;
+  if (result.status === 'error') return <Problem message={result.error} retry={() => setRevision(value => value + 1)} />;
+  return <PriceHistory key={productId} history={result.data} />;
 }
 
 export function ProductAnalysis({ data, id, type }: { data: CatalogData; id?: number; type: 'compare' | 'history' }) {
   const [sort, setSort] = useState('asc');
   const product = data.products.find(item => item.id === id) ?? data.products[0];
   const offers = data.offers.filter(offer => offer.product_id === product?.id).sort((a, b) => sort === 'asc' ? a.current_price - b.current_price : b.current_price - a.current_price);
-  const live = offers.filter(offer => !offer.is_demo);
-  const comparable = (live.length ? live : offers).filter(offer => offer.availability !== false);
+  const comparable = comparisonOffers(offers);
   const low = cheapest(comparable);
   const high = comparable.length ? Math.max(...comparable.map(offer => offer.current_price)) : null;
   const best = comparable.filter(offer => offer.current_price === low);
@@ -170,9 +180,11 @@ export function ProductAnalysis({ data, id, type }: { data: CatalogData; id?: nu
     <Title title={type === 'compare' ? 'Сравнение цен' : 'История цен'} description={type === 'compare' ? 'Подтверждённые предложения по одной модификации товара' : 'Изменение стоимости товара по магазинам'} />
     {!product ? <Panel title="Товары"><Empty title="Каталог пока пуст" /></Panel> : <>
       <div className="panel analysis-filter"><ProductSelect products={data.products} value={product.id} change={value => { window.location.hash = `#/${type}/${value}`; }} /><a className="button secondary" href={`#/products/${product.id}`}>Карточка товара <ArrowRight size={16} /></a></div>
-      {type === 'history' ? <PriceHistory key={product.id} history={filterHistory(data.history, offers)} /> : <>
+      {type === 'history' ? <Suspense fallback={<Pending />}>
+        {demoMode ? <PriceHistory key={product.id} history={filterHistory(data.history, offers)} /> : <SelectedHistory productId={product.id} />}
+      </Suspense> : <>
         <div className="metrics">
-          {[['Минимальная цена', money(low)], ['Максимальная цена', money(high)], ['Разница предложений', offers.length > 1 && high != null && low != null ? money(high - low) : '—'], ['Минимум у магазина', best.map(item => item.store.name).filter((name, index, items) => items.indexOf(name) === index).join(', ') || '—']].map(([label, value]) => <section className="metric compact-metric panel" key={label}><div className="metric-label">{label}</div><strong className="metric-value">{value}</strong></section>)}
+          {[['Минимальная цена', money(low)], ['Максимальная цена', money(high)], ['Разница предложений', comparable.length > 1 && high != null && low != null ? money(high - low) : '—'], ['Минимум у магазина', best.map(item => item.store.name).filter((name, index, items) => items.indexOf(name) === index).join(', ') || '—']].map(([label, value]) => <section className="metric compact-metric panel" key={label}><div className="metric-label">{label}</div><strong className="metric-value">{value}</strong></section>)}
         </div>
         <Panel title="Цены конкурентов" description={offers.length === 1 ? 'Найдено одно подтверждённое предложение' : undefined} action={<Select label="Сортировка" value={sort} change={setSort}><option value="asc">Сначала дешевле</option><option value="desc">Сначала дороже</option></Select>}>
           <OffersTable offers={offers} />

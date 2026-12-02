@@ -175,6 +175,7 @@ def identity_from_parsed(parsed: ParsedOffer) -> ProductIdentity:
         model=parsed.model,
         article=parsed.article,
         specifications=parsed.specifications,
+        category=parsed.category,
     )
 
 
@@ -185,6 +186,7 @@ def identity_from_product(product: Product) -> ProductIdentity:
         model=product.model,
         article=product.article,
         specifications=product.specifications or {},
+        category=product.category,
     )
 
 
@@ -248,6 +250,16 @@ def active_products(db: Session) -> list[Product]:
     )
 
 
+def _merged_identities(db: Session) -> dict[int, list[ProductIdentity]]:
+    merged = db.scalars(select(Product).where(Product.merged_into_id.is_not(None)))
+    identities: dict[int, list[ProductIdentity]] = {}
+    for product in merged:
+        canonical = resolve_product(db, product.id)
+        if canonical is not None:
+            identities.setdefault(canonical.id, []).append(identity_from_product(product))
+    return identities
+
+
 def get_or_create_store(db: Session, parsed: ParsedOffer) -> Store:
     store = db.scalar(select(Store).where(Store.normalized_name == parsed.store_key))
     if store is None:
@@ -294,10 +306,15 @@ def _ensure_review(db: Session, product_id: int, candidate_id: int, result: Matc
 
 def choose_product(db: Session, parsed: ParsedOffer) -> tuple[Product, bool, MatchResult | None, int | None]:
     incoming = identity_from_parsed(parsed)
+    merged = _merged_identities(db)
     best: MatchResult | None = None
     best_product: Product | None = None
     for product in active_products(db):
         result = score_products(incoming, identity_from_product(product))
+        if result.decision == "match" and any(
+            score_products(incoming, member).decision != "match" for member in merged.get(product.id, [])
+        ):
+            result = MatchResult(0.74, "review", ["различаются характеристики ранее объединённых карточек"])
         if best is None or result.confidence > best.confidence:
             best = result
             best_product = product
@@ -409,6 +426,7 @@ def _sync_product_match(
     score: float,
     method: str,
     status: str,
+    reasons: list[str] | None = None,
 ) -> ProductMatch:
     row = db.scalar(
         select(ProductMatch).where(
@@ -418,6 +436,8 @@ def _sync_product_match(
     )
     if row is not None and row.match_status in LOCKED_MATCH_STATUSES:
         return row
+    if row is not None and method == "new_card" and row.match_method != "new_card":
+        return row
     score_value = _score_value(score)
     if row is None:
         row = ProductMatch(
@@ -426,12 +446,14 @@ def _sync_product_match(
             match_score=score_value,
             match_method=method,
             match_status=status,
+            reasons=reasons or [],
         )
         db.add(row)
         return row
     row.match_score = score_value
     row.match_method = method
     row.match_status = status
+    row.reasons = reasons or []
     return row
 
 
@@ -453,6 +475,7 @@ def _link_match(
             score=1,
             method="own_catalog",
             status=MATCH_AUTO,
+            reasons=["предложение из собственного каталога"],
         )
         return
     if match is not None and match.decision == "review" and candidate_id is not None:
@@ -471,6 +494,7 @@ def _link_match(
             score=match.confidence,
             method=_method_from_reasons(match.reasons),
             status=MATCH_PENDING,
+            reasons=match.reasons,
         )
         return
     if match is not None and match.decision == "match":
@@ -479,8 +503,9 @@ def _link_match(
             product_id=product.id,
             competitor_product_id=listing.id,
             score=match.confidence,
-            method=_method_from_reasons(match.reasons),
+            method=match.method or _method_from_reasons(match.reasons),
             status=MATCH_AUTO,
+            reasons=match.reasons,
         )
         return
     _sync_product_match(
@@ -490,6 +515,7 @@ def _link_match(
         score=1,
         method="new_card",
         status=MATCH_AUTO,
+        reasons=["уверенное сопоставление отсутствует, создана отдельная карточка"],
     )
 
 
@@ -508,7 +534,7 @@ def upsert_offer(
     if catalog_product is not None:
         if existing is not None and existing.product_id != catalog_product.id:
             raise DataValidationError("артикул источника уже связан с другим товаром")
-        match = MatchResult(0.93, "match", ["подтверждены модель и параметры каталога"])
+        match = MatchResult(0.93, "match", ["подтверждены модель и параметры каталога"], method="case_catalog")
         return _save_offer(
             db, parsed, store, catalog_product, existing, created_product=False,
             match=match, candidate_id=catalog_product.id, is_demo=is_demo,
@@ -555,7 +581,9 @@ def upsert_offer(
     )
 
 
-def mark_offer_unavailable(db: Session, payload: dict, *, record_history: bool = False) -> None:
+def mark_offer_unavailable(
+    db: Session, payload: dict, *, record_history: bool = False, catalog_product: Product | None = None,
+) -> None:
     """Обновляет наличие, сохраняя последнюю подтверждённую цену."""
     _, _, store_key = canonical_store(payload["store"])
     article = clean_text(payload.get("article"), limit=255)
@@ -569,13 +597,17 @@ def mark_offer_unavailable(db: Session, payload: dict, *, record_history: bool =
         .join(Store)
         .where(Store.normalized_name == store_key, CompetitorOffer.external_article == article)
     )
-    if existing is not None and existing.availability_status != "out_of_stock":
-        existing.availability_status = "out_of_stock"
-        existing.stock_quantity = 0
-        existing.updated_at = utcnow()
-        existing.collected_at = existing.updated_at
-        if record_history:
-            _record_history(db, existing)
+    if existing is None:
+        return
+    if catalog_product is not None and existing.product_id != catalog_product.id:
+        raise DataValidationError("артикул источника уже связан с другим товаром")
+    changed = existing.availability_status != "out_of_stock"
+    existing.availability_status = "out_of_stock"
+    existing.stock_quantity = 0
+    existing.updated_at = utcnow()
+    existing.collected_at = existing.updated_at
+    if changed and record_history:
+        _record_history(db, existing, when=existing.updated_at)
 
 
 def _save_offer(
@@ -617,7 +649,7 @@ def _save_offer(
         )
         db.add(existing)
         db.flush()
-        _record_history(db, existing)
+        _record_history(db, existing, when=observed_at)
         price_changed = True
     else:
         if preserve_missing_fields:
@@ -649,8 +681,12 @@ def _save_offer(
             existing.availability_status = status_from_availability(parsed.availability)
         if parsed.stock_quantity is not None:
             existing.stock_quantity = parsed.stock_quantity
+        elif parsed.availability is False:
+            existing.stock_quantity = 0
+        elif parsed.availability is True and existing.stock_quantity == 0:
+            existing.stock_quantity = None
         existing.promotion = parsed.promotion
-        if parsed.promotion_description is not None:
+        if parsed.promotion_description is not None or parsed.promotion is None:
             existing.promotion_description = parsed.promotion_description
         if parsed.product_url:
             existing.product_url = parsed.product_url
@@ -658,7 +694,7 @@ def _save_offer(
         existing.updated_at = observed_at
         if price_changed or availability_changed or provenance_changed:
             db.flush()
-            _record_history(db, existing)
+            _record_history(db, existing, when=observed_at)
     listing.is_demo = is_demo
     _link_match(
         db,
@@ -784,6 +820,7 @@ def merge_products(db: Session, source: Product, target: Product) -> None:
             conflict.match_score = item.match_score
             conflict.match_method = item.match_method
             conflict.match_status = item.match_status
+            conflict.reasons = item.reasons
         db.delete(item)
     reviews = db.scalars(
         select(MatchReview).where(
@@ -800,16 +837,28 @@ def merge_products(db: Session, source: Product, target: Product) -> None:
 
 def match_all(db: Session) -> dict:
     products = active_products(db)
+    merged_identities = _merged_identities(db)
+    identities = {product.id: [identity_from_product(product), *merged_identities.get(product.id, [])]
+                  for product in products}
     pairs: list[tuple[float, int, int]] = []
+    eligible = {product.id: set() for product in products}
     for index, left in enumerate(products):
         for right in products[index + 1 :]:
-            result = score_products(identity_from_product(left), identity_from_product(right))
+            result = score_products(identities[left.id][0], identities[right.id][0])
             if result.decision == "match":
-                pairs.append((result.confidence, left.id, right.id))
+                if all(score_products(a, b).decision == "match" for a in identities[left.id] for b in identities[right.id]):
+                    pairs.append((result.confidence, left.id, right.id))
+                    eligible[left.id].add(right.id)
+                    eligible[right.id].add(left.id)
+                else:
+                    _ensure_review(db, left.id, right.id, MatchResult(
+                        0.74, "review", ["различаются характеристики ранее объединённых карточек"],
+                    ))
             elif result.decision == "review":
                 _ensure_review(db, left.id, right.id, result)
 
     parent = {product.id: product.id for product in products}
+    groups = {product.id: {product.id} for product in products}
 
     def find(item: int) -> int:
         while parent[item] != item:
@@ -824,11 +873,10 @@ def match_all(db: Session) -> dict:
             continue
         canonical = min(left_root, right_root)
         other = max(left_root, right_root)
+        if not all(groups[other] <= eligible[member] for member in groups[canonical]):
+            continue
         parent[other] = canonical
-
-    groups: dict[int, list[int]] = {}
-    for product in products:
-        groups.setdefault(find(product.id), []).append(product.id)
+        groups[canonical].update(groups.pop(other))
 
     merged: list[dict] = []
     for ids in groups.values():

@@ -67,6 +67,8 @@ main:focus { outline: none; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
 .page-head h1 { font-size: 32px; font-weight: 750; letter-spacing: -.03em; line-height: 1.15; }
 .page-head p { font-size: 15px; color: #808080; margin-top: 6px; }
+.collection-actions { display: flex; align-items: flex-end; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+.review-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .button { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 8px 16px; border-radius: 12px; border: 0; font-size: 14px; font-weight: 700; white-space: nowrap; }
 .button.primary { background: #2d6bff; color: #fff; }
@@ -189,6 +191,7 @@ td.conditions { min-width: 160px; max-width: 340px; color: #4d4d4d; }
   main { padding: 12px 12px 32px; }
   .page-head { align-items: flex-start; flex-direction: column; }
   .page-head h1 { font-size: 26px; }
+  .collection-actions { justify-content: flex-start; }
   .panel-head { padding: 16px 14px 8px; flex-wrap: wrap; }
   .filters { padding: 4px 14px 14px; }
   .filters .field, .filters .field.grow { flex: 1 1 100%; }

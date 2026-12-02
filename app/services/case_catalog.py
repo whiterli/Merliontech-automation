@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.models import Product
 from app.parsers.base import CatalogQuery, Listing
 from app.services.crud import ensure_category
-from app.services.normalization import build_search_text, normalize_article, normalize_text
+from app.services.normalization import build_search_text, normalize_article, normalize_brand, normalize_text
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 # Код производителя используется там, где он есть в книге. Для остальных
@@ -32,6 +32,10 @@ IDENTITIES = {
 }
 
 
+class InvalidCaseCatalog(ValueError):
+    """Каталог кейса не соответствует формату эталонной книги."""
+
+
 def case_queries() -> list[CatalogQuery]:
     catalog = DATA / "case_catalog.csv"
     try:
@@ -40,37 +44,49 @@ def case_queries() -> list[CatalogQuery]:
             rows = {(row.get("case_id") or "").strip(): row for row in records}
     except FileNotFoundError as exc:
         raise FileNotFoundError("Добавьте app/data/case_catalog.csv из материалов команды. См. README.") from exc
+    except (UnicodeError, csv.Error) as exc:
+        raise InvalidCaseCatalog("Каталог кейса должен быть CSV в UTF-8 с разделителем «;»") from exc
     if len(records) != len(IDENTITIES) or rows.keys() != IDENTITIES.keys():
-        raise ValueError("Каталог кейса должен содержать case_id от 1 до 14")
+        raise InvalidCaseCatalog("Каталог кейса должен содержать case_id от 1 до 14")
     queries = []
     for case_id, (brand, model, *_rest) in IDENTITIES.items():
         row = rows[case_id]
-        queries.append(CatalogQuery(row["reference_name"], brand, model, f"CASE-{case_id}",
-                                    row["category"], {"номер в книге": case_id}))
+        name, category = ((row.get(column) or "").strip() for column in ("reference_name", "category"))
+        if not name or not category:
+            raise InvalidCaseCatalog(f"Строка {case_id}: заполните reference_name и category")
+        queries.append(CatalogQuery(name, brand, model, f"CASE-{case_id}", category, {"номер в книге": case_id}))
     return queries
 
 
-def fits_case(query: CatalogQuery, listing: Listing) -> bool:
+def case_mismatch(query: CatalogQuery, listing: Listing) -> str | None:
     _, _, anchor, configuration, color = IDENTITIES[query.article.removeprefix("CASE-")]
     title = normalize_text(listing.product_name)
     if any(value in title for value in ("восстановлен", "уценен", "витринный", "refurbished")):
-        return False
+        return "восстановленный, уценённый или витринный товар"
     hit = re.search(rf"\b{re.escape(normalize_text(anchor))}\b(?:\s+(\w+))?", title)
-    if not hit or not re.search(rf"\b{re.escape(normalize_text(query.brand))}\b", title):
-        return False
-    if hit.group(1) in {"pro", "plus", "max", "ultra", "fe", "se", "v2", "v3"}:
-        return False
+    brand = normalize_text(query.brand)
+    declared_brand = normalize_brand(listing.brand)
+    if declared_brand and declared_brand != brand:
+        return "разные производители"
+    if not declared_brand and not re.search(rf"\b{re.escape(brand)}\b", title):
+        return "производитель не подтверждён"
+    if not hit or hit.group(1) in {"pro", "plus", "max", "ultra", "fe", "se", "v2", "v3"}:
+        return "модель или модификация не совпадает"
     variant = f"{listing.product_name} {' '.join(map(str, listing.specifications.values()))}".lower().replace("ё", "е")
     if configuration and not re.search(configuration, variant, re.I):
-        return False
+        return "объём памяти не совпадает или не указан"
     if color and not re.search(color, variant, re.I):
-        return False
+        return "цвет не совпадает или не указан"
     # В книге у TECNO 6500 мА·ч. Явное расхождение требует отдельной проверки.
     if query.article == "CASE-6":
         battery = str(listing.specifications.get("Ёмкость аккумулятора, мАч") or listing.specifications.get("battery") or "")
         if battery and not re.search(r"6\s*500", battery):
-            return False
-    return True
+            return f"аккумулятор {battery}, в каталоге 6500 мА·ч"
+    return None
+
+
+def fits_case(query: CatalogQuery, listing: Listing) -> bool:
+    return case_mismatch(query, listing) is None
 
 
 def seed_case_catalog(db: Session) -> None:

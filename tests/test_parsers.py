@@ -226,3 +226,43 @@ def test_collection_endpoint_returns_report(client, monkeypatch):
     response = client.post("/api/collection/run?sources=eldorado")
     assert response.status_code == 200
     assert response.json() == {"sources": []}
+def test_catalog_http_classifies_terminal_statuses_and_bounds_retries(monkeypatch):
+    import httpx
+    import pytest
+
+    from app.parsers.base import SourceError
+    from app.parsers.http import PageFetcher
+
+    urls = {
+        "/denied": [403], "/missing": [404], "/busy": [429, 200],
+        "/broken": [500, 500, 500], "/empty": [200],
+    }
+    attempts = []
+
+    def respond(request):
+        path = request.url.path
+        attempts.append(path)
+        if path == "/dns":
+            raise httpx.ConnectError("DNS unavailable", request=request)
+        if path == "/timeout":
+            raise httpx.ReadTimeout("Timeout", request=request)
+        status = urls[path].pop(0)
+        return httpx.Response(status, headers={"Retry-After": "1"} if status == 429 else {},
+                              text="" if path == "/empty" else "catalog")
+
+    sleeps = []
+    monkeypatch.setattr("app.parsers.http.time.sleep", sleeps.append)
+    fetcher = PageFetcher(delay_seconds=0)
+    fetcher._client = httpx.Client(transport=httpx.MockTransport(respond))
+    try:
+        for path, outcome, count in [("denied", "site_error", 1), ("missing", "not_found", 1),
+                                      ("broken", "site_error", 3), ("empty", "parse_error", 1),
+                                      ("dns", "site_error", 3), ("timeout", "site_error", 3)]:
+            with pytest.raises(SourceError) as failure:
+                fetcher.get_text(f"https://example.test/{path}")
+            assert failure.value.outcome == outcome
+            assert attempts.count(f"/{path}") == count
+        assert fetcher.get_text("https://example.test/busy") == "catalog"
+        assert attempts.count("/busy") == 2 and sleeps[-1] == 1
+    finally:
+        fetcher.close()

@@ -181,6 +181,7 @@ class ProductMatch(Base):
     match_score: Mapped[Decimal] = mapped_column(Numeric(5, 4))
     match_method: Mapped[str] = mapped_column(String(32))
     match_status: Mapped[str] = mapped_column(String(32), default=MATCH_PENDING)
+    reasons: Mapped[list[str]] = mapped_column(json_document(), default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

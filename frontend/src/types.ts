@@ -117,6 +117,16 @@ export interface SourceRun {
   offers: CollectedOffer[];
 }
 export interface CollectionRun { sources: SourceRun[] }
+export interface ReviewMatch {
+  id: number;
+  product_id: number;
+  product_name: string;
+  competitor_name: string;
+  competitor_article: string;
+  store_name: string;
+  match_score: number;
+  reasons: string[];
+}
 export interface SchedulerJob { id: string; next_run_at: string | null }
 export interface CollectionStatus {
   running: boolean;
@@ -125,4 +135,5 @@ export interface CollectionStatus {
   parsers_interval_minutes: number;
   jobs: SchedulerJob[];
   last_run: CollectionLog | null;
+  catalog_sources: Array<{ key: string; name: string; is_demo: boolean }>;
 }

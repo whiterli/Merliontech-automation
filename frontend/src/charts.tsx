@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import type { HistoryPoint, Offer } from './types';
+import type { HistoryPoint, Offer, TrendPoint } from './types';
 import { formatTick, money, number, timestamp } from './data';
 import { Empty, Panel, Select } from './ui';
 
@@ -28,10 +28,11 @@ function dailyAverage(history: HistoryPoint[]) {
   return [...days].map(([day, offers]) => ({ day, price: average([...offers.values()]) }));
 }
 
-export function DashboardCharts({ offers, history }: { offers: Offer[]; history: HistoryPoint[] }) {
-  const trend = useMemo(() => dailyAverage(history), [history]);
+export function DashboardCharts({ offers, history, serverTrend }: { offers: Offer[]; history: HistoryPoint[]; serverTrend?: TrendPoint[] }) {
+  const trend = useMemo(() => serverTrend ?? dailyAverage(history), [history, serverTrend]);
   const prices = new Map<string, number[]>();
   for (const offer of offers) {
+    if (offer.availability === false) continue;
     const group = prices.get(offer.store.name) ?? [];
     group.push(offer.current_price);
     prices.set(offer.store.name, group);

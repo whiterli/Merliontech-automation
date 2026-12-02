@@ -23,8 +23,10 @@ async def lifespan(_app: FastAPI):
     init_database()
     if settings.scheduler_enabled:
         start_scheduler()
-    yield
-    shutdown_scheduler()
+    try:
+        yield
+    finally:
+        shutdown_scheduler()
 
 
 def create_app() -> FastAPI:

@@ -33,10 +33,22 @@ def _competitor_rows(offers: list[CompetitorOffer]) -> list[CompetitorOffer]:
     return real or competitors
 
 
-def _tracked_product_ids(db: Session) -> list[int]:
-    return list(
-        db.scalars(select(Product.id).where(Product.merged_into_id.is_(None))).all()
+def market_feed(db: Session) -> tuple[list[CompetitorOffer], list[PriceHistory]]:
+    active_offers = (
+        select(CompetitorOffer)
+        .join(Product)
+        .where(Product.merged_into_id.is_(None))
     )
+    offers = list(db.scalars(active_offers.options(selectinload(CompetitorOffer.store)).order_by(CompetitorOffer.id)))
+    points = list(db.scalars(
+        select(PriceHistory)
+        .where(PriceHistory.offer_id.in_(active_offers.with_only_columns(CompetitorOffer.id)),
+               PriceHistory.recorded_at >= utcnow() - timedelta(days=DEFAULT_OVERVIEW_DAYS))
+        .options(selectinload(PriceHistory.offer).selectinload(CompetitorOffer.store))
+        .order_by(PriceHistory.recorded_at.desc(), PriceHistory.id.desc())
+        .limit(MAX_OVERVIEW_POINTS)
+    ))
+    return offers, points
 
 
 def catalog_overview(db: Session, *, days: int = DEFAULT_OVERVIEW_DAYS) -> dict:
@@ -82,7 +94,7 @@ def catalog_overview(db: Session, *, days: int = DEFAULT_OVERVIEW_DAYS) -> dict:
                     best_discount = offer.discount
         if discounted:
             products_with_discount += 1
-        prices = [offer.current_price for offer in ranking]
+        prices = [offer.current_price for offer in ranking if offer.availability_status != "out_of_stock"]
         if prices:
             cheapest = min(prices)
             if min_competitor_price is None or cheapest < min_competitor_price:
@@ -90,8 +102,8 @@ def catalog_overview(db: Session, *, days: int = DEFAULT_OVERVIEW_DAYS) -> dict:
 
     availability = {"in_stock": 0, "out_of_stock": 0, "unknown": 0}
     trend: list[dict] = []
-    product_ids = _tracked_product_ids(db)
-    if product_ids:
+    if products:
+        product_ids = select(Product.id).where(Product.merged_into_id.is_(None))
         availability_rows = db.execute(
             select(CompetitorOffer.availability_status, func.count())
             .where(CompetitorOffer.product_id.in_(product_ids))
@@ -101,16 +113,27 @@ def catalog_overview(db: Session, *, days: int = DEFAULT_OVERVIEW_DAYS) -> dict:
             availability[status if status in availability else "unknown"] += int(count)
 
         since = utcnow() - timedelta(days=days)
-        trend_rows = db.execute(
-            select(func.date(PriceHistory.recorded_at), func.avg(PriceHistory.price))
-            .join(CompetitorOffer, PriceHistory.offer_id == CompetitorOffer.id)
+        timestamp = PriceHistory.recorded_at
+        if db.get_bind().dialect.name == "postgresql":
+            day = func.date(func.timezone("Europe/Moscow", timestamp))
+        else:
+            day = func.date(timestamp, "+3 hours")
+        ranked = (
+            select(day.label("day"), PriceHistory.price.label("price"), func.row_number().over(
+                partition_by=(day, PriceHistory.offer_id),
+                order_by=(timestamp.desc(), PriceHistory.id.desc()),
+            ).label("position"))
+            .join(CompetitorOffer)
             .where(
                 CompetitorOffer.product_id.in_(product_ids),
-                PriceHistory.recorded_at >= since,
+                timestamp >= since,
             )
-            .group_by(func.date(PriceHistory.recorded_at))
-            .order_by(func.date(PriceHistory.recorded_at))
-            .limit(MAX_OVERVIEW_POINTS)
+        ).subquery()
+        trend_rows = db.execute(
+            select(ranked.c.day, func.avg(ranked.c.price))
+            .where(ranked.c.position == 1)
+            .group_by(ranked.c.day)
+            .order_by(ranked.c.day)
         ).all()
         trend = [
             {"day": day.isoformat() if hasattr(day, "isoformat") else str(day), "price": _money(price)}

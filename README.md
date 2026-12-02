@@ -5,81 +5,42 @@
 ## Архитектура V2
 
 ```mermaid
-flowchart LR
-    subgraph FE["React-панель (frontend/)"]
-        UI["Страницы: Главная · Каталог · Карточка · Сравнение · История · Акции · Магазины · Сбор данных"]
-    end
-
-    subgraph BE["FastAPI (app/)"]
-        API["api/routes.py — REST /api/*"]
-        SCH["scheduler.py — APScheduler"]
-        RUN["services/collection_run.py — полный цикл + блокировка повторного запуска"]
-        COLL["services/collection.py — сбор по источникам, обработка ошибок"]
-        NORM["services/normalization.py — нормализация цен, имён, артикулов"]
-        OFF["services/offers.py — upsert предложения, история цен, match_all"]
-        AN["services/analytics.py — аналитика дашборда"]
-    end
-
-    subgraph PS["Адаптеры источников (app/parsers/)"]
-        ELD["eldorado.py"]
-        CMP["compday.py"]
-        REG["registry.py — недоступные источники с пояснением причины"]
-        URL["services/parsers.py — сбор по URL из COLLECTION_SOURCES"]
-    end
-
-    subgraph DB["PostgreSQL / SQLite"]
-        T1["products · stores · competitor_offers"]
-        T2["price_history — история цен"]
-        T3["collection_logs — журнал сбора"]
-        T4["product_matches · match_reviews"]
-    end
-
-    UI -->|"REST JSON, только чтение"| API
-    SCH -->|"каждые COLLECTION_PARSERS_INTERVAL_MINUTES"| RUN
-    API -->|"POST /api/collection/run (409, если уже идёт)"| RUN
-    RUN --> COLL
-    COLL --> ELD & CMP
-    REG -.->|"ограничения фиксируются в журнале"| COLL
-    SCH -->|"каждые COLLECTION_INTERVAL_MINUTES"| URL
-    COLL --> NORM --> OFF
-    OFF --> T1 & T2 & T4
-    COLL --> T3
-    API --> AN --> T1 & T2
-    API --> T1 & T2 & T3
+flowchart TD
+    UI["React BI"] --> API["FastAPI"]
+    SCH["APScheduler"] --> RUN["Сервис полного цикла"]
+    API --> RUN
+    RUN --> PARSERS["Адаптеры HTML, HTTP, Chromium"]
+    PARSERS --> RECORD["Нормализация и сопоставление"]
+    RECORD --> DB["SQLite или PostgreSQL"]
+    RUN --> DB
+    API --> BI["Аналитика"]
+    BI --> DB
 ```
 
-Все компоненты схемы — фактический код репозитория; внешних сервисов, брокеров и обхода защиты сайтов нет.
+[Парсеры и обоснование архитектуры](docs/12-parser-i-obosnovanie-arhitektury.md) · [Модель данных](docs/05-model-dannyh.md)
 
-Почему выбрана такая архитектура и какие парсеры есть в коде — в [docs/12-parser-i-obosnovanie-arhitektury.md](docs/12-parser-i-obosnovanie-arhitektury.md).
-
-### Ключевой сценарий: полный цикл сбора
+### Ключевой сценарий полного цикла
 
 ```mermaid
 sequenceDiagram
-    participant S as APScheduler / POST /api/collection/run
-    participant R as collection_run (блокировка)
-    participant P as Адаптер источника
-    participant N as normalization + offers
-    participant D as PostgreSQL / SQLite
-    participant U as React-панель
-
-    S->>R: run_full_cycle(trigger)
-    R->>R: захват блокировки (занято → 409 / пропуск)
-    R->>P: список 14 товаров Ситилинка (catalog_queries)
-    loop каждый источник независимо
-        P->>P: поиск карточек, выбор подходящей (selection.choose_listing)
-        alt карточка найдена
-            P->>N: Listing
-            N->>N: parse_price · canonical_store · нормализация артикула
-            N->>D: upsert_offer + точка в price_history
-        else источник упал / недоступен
-            P->>D: CollectionLog(failed + причина), цикл продолжается
+    participant A as API или планировщик
+    participant B as Сервис сбора
+    participant P as Адаптеры источников
+    participant D as База
+    participant U as React BI
+    A->>B: Запуск под общей блокировкой
+    loop Каждый источник
+        B->>P: Прочитать карточки
+        alt Карточка подтверждена
+            P-->>B: Цена, SKU, наличие, условия
+            B->>D: Предложение и точка при изменении
+        else Ошибка или другая комплектация
+            B->>D: Записать причину в журнал
         end
     end
-    R->>D: CollectionLog по каждому источнику
-    R->>D: match_all → слияния и очередь match_reviews
-    U->>D: GET /api/dashboard/{id}, /api/collection/status (через API)
-    D-->>U: актуальные цены, история, статус и журнал сбора
+    U->>A: Запросить каталог, предложения и журнал
+    A->>D: Прочитать данные
+    A-->>U: Новые наблюдения и статусы
 ```
 
 ### Отличия от архитектуры V1
@@ -109,8 +70,8 @@ app/
   api/routes.py            все REST-endpoints /api/*
   parsers/
     base.py                Listing, CatalogQuery, SourceError, SourceLimitation
-    http.py                PageFetcher: обычный GET, пауза 0,8 с, таймаут 30 с
-    htmlutil.py            разбор HTML и Schema.org-разметки
+    http.py                PageFetcher: HTTP GET, пауза 0,8 с, таймаут 30 с, до трёх попыток
+    htmlutil.py            текст HTML и распознавание страниц проверки
     catalog_retail.py      прямые карточки М.Видео и CompDay
     case_html.py           пять HTML-витрин кейса
     compday.py             адаптер CompDay для прежнего учебного профиля
@@ -171,19 +132,13 @@ npm run dev
 
 В следующий раз зависимости ставить не нужно: `uvicorn app.main:app --reload` и `npm run dev` в папке `frontend`.
 
-Если `case_catalog.csv` не найден, API всё равно стартует и пишет предупреждение в журнал; товары загрузятся после добавления файла и перезапуска. Playwright нужен только для живых карточек М.Видео, без него остальные источники работают.
+При отсутствии или ошибке каталога API стартует с предупреждением. Запрос сбора вернёт 503 с причиной. Добавьте или исправьте каталог и перезапустите API. Playwright нужен только для живых карточек М.Видео, без него остальные источники работают.
 
 При старте API загружает 14 эталонных товаров. Предложения и история появляются после запуска сбора. Для локального просмотра без материалов выставьте `LEGACY_DEMO_CATALOG=true` и используйте отдельную базу со старым учебным набором.
 
 ### PostgreSQL
 
-Если установлен Docker:
-
-```powershell
-docker compose up -d
-```
-
-В `.env` оставьте:
+Для локального PostgreSQL запустите `docker compose up -d --wait db`. Затем задайте в `.env` адрес базы:
 
 ```
 DATABASE_URL=postgresql+psycopg://price:price@localhost:5432/price_monitor
@@ -192,6 +147,39 @@ DATABASE_URL=postgresql+psycopg://price:price@localhost:5432/price_monitor
 При старте приложение само выполняет `alembic upgrade head`. Та же команда безопасна повторно: на пустой базе создаёт таблицы, на старой схеме переименовывает колонки и добавляет журнал сбора, уже записанные товары и история цен остаются.
 
 Без Docker поставьте PostgreSQL 14+ сами и поправьте пользователя, пароль и имя базы в `DATABASE_URL`. Пароль в репозиторий не кладётся: рабочий файл — `.env`, в git есть только `.env.example`.
+
+### Linux
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m playwright install chromium
+DATABASE_URL=sqlite:///./checkpoint2.db python -m uvicorn app.main:app
+```
+
+Во втором терминале выполните `cd frontend`, `npm ci` и `npm run dev`. Для проверки собранного интерфейса выполните `npm run build` и `npm run preview`, затем откройте `http://127.0.0.1:4173`.
+
+### Настройки и восстановление
+
+| Параметр | Назначение |
+| --- | --- |
+| `DATABASE_URL` | Файл SQLite или строка подключения PostgreSQL |
+| `CORS_ORIGINS` | Адреса панелей, которым разрешены запросы к API |
+| `AUTO_MATCH_THRESHOLD`, `REVIEW_THRESHOLD` | Пороги автоматического и ручного сопоставления |
+| `SCHEDULER_ENABLED`, `SCHEDULER_INTERVAL_MINUTES` | Включение расписания и частота отдельной задачи сопоставления |
+| `COLLECTION_PARSERS_INTERVAL_MINUTES`, `COLLECTION_RUN_ON_STARTUP` | Интервал полного сбора и запуск при старте |
+| `COLLECTION_SOURCES`, `COLLECTION_INTERVAL_MINUTES` | Дополнительные источники Schema.org и их интервал |
+| `COLLECTION_CHROMIUM` | Путь к установленному Chromium при использовании системного браузера |
+| `SEED_ON_STARTUP`, `LEGACY_DEMO_CATALOG` | Загрузка каталога и выбор прежнего учебного набора |
+| `LOG_LEVEL` | Детализация журнала приложения |
+| `VITE_API_URL`, `VITE_DEMO_MODE`, `VITE_DATA_LABEL` | API панели, автономный DEMO и дополнительная метка |
+
+Если API недоступен, проверьте `GET /health`, адрес базы и журнал приложения. При обновлении существующей базы сделайте резервную копию и выполните `python -m alembic upgrade head`. Эту команду можно повторить. Для SQLite копируйте БД при остановленном API, для PostgreSQL используйте штатный дамп.
+
+При сбое живого источника откройте журнал, проверьте адрес карточки и доступ к ней на сети стенда. Затем повторите сбор для этого источника. Если не запускается браузер, установите Chromium командой `python -m playwright install chromium` или задайте рабочий путь через `COLLECTION_CHROMIUM`.
+
+Пилот запускается на локальных адресах. Для общего стенда понадобятся контролируемый доступ и собственные учётные данные PostgreSQL. Пример Compose предназначен для локального запуска.
 
 ## Запуск тестов
 
@@ -210,9 +198,9 @@ python -m pytest
 - `match-products` — плановое сопоставление, интервал `SCHEDULER_INTERVAL_MINUTES` (по умолчанию 15).
 - `collect-product-urls` — сбор по `COLLECTION_SOURCES`, интервал `COLLECTION_INTERVAL_MINUTES`.
 
-Параллельные запуски исключены: у задач `max_instances=1` и `coalesce=True`, а полный цикл дополнительно защищён общей блокировкой — ручной запуск через `POST /api/collection/run` во время планового сбора отклоняется с HTTP 409 (и наоборот). Все запуски пишутся в `collection_logs`. При остановке приложения планировщик корректно завершает выполняющиеся задачи (`shutdown(wait=True)` в lifespan).
+Полный цикл, сбор по URL, плановый и ручной запуски сопоставления используют общую блокировку. SQLite хранит файл блокировки рядом с БД, PostgreSQL использует транзакционную advisory lock. При активной операции ручной запуск возвращает HTTP 409. Все запуски пишутся в `collection_logs`. При остановке приложения планировщик корректно завершает выполняющиеся задачи (`shutdown(wait=True)` в lifespan).
 
-Статус: `GET /api/collection/status` — идёт ли сбор сейчас (`running`, `current`), задачи планировщика и время следующего запуска (`jobs`), последняя запись журнала (`last_run`). В панели это страница «Сбор данных»: статусы источников, журнал запусков с ошибками, кнопка ручного запуска.
+`GET /api/collection/status` возвращает активную операцию в текущем процессе, расписание, последнюю запись журнала и список адаптеров для ручного запуска. На странице «Сбор данных» можно выбрать источник и обработать пары на ручной проверке.
 
 Разовый запуск из командной строки:
 
@@ -232,14 +220,14 @@ COLLECTION_INTERVAL_MINUTES=15
 
 ## Обработка ошибок
 
-- **Источник недоступен заранее известно** (Wildberries, Ozon, Яндекс Маркет, DNS, М.Видео, ОнлайнТрейд): обход защиты не используется, в журнал пишется `failed` с пояснением причины.
+- Источники с известным ограничением в текущем профиле описаны в `app/parsers/registry.py`. Их причины видны в журнале. CompDay и М.Видео проверены на прямых карточках.
 - **Источник упал во время сбора** (сеть, HTTP 4xx/5xx, непредвиденная ошибка парсера): его транзакция откатывается, в `collection_logs` пишется `failed` с текстом ошибки, остальные источники продолжают работу.
 - **Часть товаров не найдена**: источник получает статус `partial`, ненайденные артикулы перечисляются в сообщении журнала.
 - **Нет цены или цена некорректна**: прежнее предложение и его история не меняются; нулевые и неразобранные цены отклоняются с 422.
-- **Товара нет в наличии**: обновляется только наличие, цена не затирается.
+- При явном отсутствии товара сохраняется последняя подтверждённая цена. Новая точка фиксирует изменение наличия.
 - **Сбой записи в БД**: предложение откатывается (savepoint), источник продолжается; при полной недоступности базы журнал приложения фиксирует потерю записи.
 - **Повторный запуск во время сбора**: отклоняется с HTTP 409 — данные не портятся гонкой.
-- **HTTP-повторы при сборе по URL**: три попытки, таймаут 10 с, пауза от 0,5 с удваивается, `Retry-After` учитывается до 10 с. HTTP 403 останавливает текущий источник, HTTP 404 помечает карточку ненайденной.
+- HTTP-адаптеры ограничивают попытки тремя, учитывают `Retry-After` до 10 с и различают отказ источника и отсутствие конкретной карточки. Таймаут 30 с для `PageFetcher`, 10 с для Schema.org. Chromium использует отдельные таймауты загрузки и ожидания DOM.
 
 ## Контракт парсера
 
@@ -296,18 +284,18 @@ COLLECTION_INTERVAL_MINUTES=15
 
 ## Сопоставление
 
-Порядок проверки:
+Правила проверки
 
 1. Совпадение артикула после нормализации (`SM-S921` и `sms921` — один артикул). Уверенность 0.97, слияние автоматическое.
 2. Совпадение бренда и модели. Уверенность 0.93, слияние автоматическое.
 3. Похожие названия и характеристики. Если уверенность от 0.60 до 0.85, пара пишется в `match_reviews` со статусом `pending`.
 4. Разные модели одного бренда (`Galaxy S24` и `Galaxy S24 Ultra`, разные объёмы памяти как разные SKU) не сливаются. Отличие только цветом уходит на проверку.
 
-Пороги: `AUTO_MATCH_THRESHOLD` и `REVIEW_THRESHOLD`.
+Пороги задаются `AUTO_MATCH_THRESHOLD` и `REVIEW_THRESHOLD`. В профиле кейса соответствие 14 эталонам дополнительно проверяется по признакам конкретной комплектации. Для пакетных слияний требуется совместимость всех карточек группы, включая ранее присоединённые.
 
 `POST /api/matching` заново сравнивает активные товары, сливает уверенные пары и возвращает очередь на проверку. Тот же проход выполняет планировщик и каждый полный цикл сбора.
 
-`GET /api/matching/reviews` — пары, которые ждут решения. Решение: `POST /api/product-matches/{id}/confirm` или `/reject`.
+`GET /api/matching/reviews` показывает кандидатов между карточками каталога. Панель ручной проверки использует `GET /api/product-matches?status=pending` и решения `POST /api/product-matches/{id}/confirm` или `/reject`.
 
 ## Контракт API
 
@@ -321,6 +309,8 @@ CORS открыт для `localhost:3000`, `5173`, `8080`, `4173`. Список 
 | GET | `/api/products/{id}/history` | точки для графика (`store_name`, `price`, `old_price`, `recorded_at`) |
 | GET | `/api/products/{id}/analytics?days=` | аналитика цен товара за период |
 | GET | `/api/stores` | магазины |
+| GET | `/api/overview?days=30` | показатели BI и средняя цена по последним наблюдениям каждого предложения за день МСК |
+| GET | `/api/market-feed` | актуальные предложения и до 2000 точек за 30 дней |
 | GET | `/api/dashboard/{id}` | карточка, предложения, история и аналитика одним ответом |
 | GET | `/api/analytics/discounts?limit=` | максимальные скидки |
 | GET | `/api/analytics/promotions` | акции по магазинам |
@@ -361,10 +351,24 @@ Invoke-RestMethod http://127.0.0.1:8000/api/products?q=iphone
 | `competitor_products` | Карточка товара в конкретном магазине (внешний артикул, URL). |
 | `competitor_offers` | Актуальное предложение магазина: цена, старая цена, скидка, наличие, акция, `product_url`, `is_demo`. Колонка цены в БД — `price`. |
 | `price_history` | Точка истории: цена на момент изменения, старая цена, наличие, `recorded_at`. |
-| `product_matches` | Подтверждённые и ожидающие связи «товар ↔ карточка магазина» с оценкой и методом. |
+| `product_matches` | Подтверждённые и ожидающие связи «товар ↔ карточка магазина» с оценкой, методом и причинами. |
 | `match_reviews` | Пары на ручную проверку (`pending`). |
 | `collection_logs` | Журнал запусков сбора: источник, статус, найдено, ошибки, длительность, исходы. |
 | `users` | Пользователь-аналитик (справочно). |
 | `system_settings` | Настройки, включая флаг `prices_are_demonstrative`. |
 
-Миграции — Alembic (`alembic/versions`, 001–003): начальная схема, приведение старой схемы к текущей без потери строк и истории, детали запусков в журнале сбора.
+Миграции Alembic 001–004 создают схему, переносят старые данные, добавляют подробности сборов и причины сопоставления. [ER-диаграмма и описание сущностей](docs/05-model-dannyh.md)
+
+
+## Проверка на стенде
+
+```bash
+python -m pytest
+npm --prefix frontend ci
+npm --prefix frontend run build
+python frontend/scripts/verify_panel.py --screenshots evidence
+```
+
+Проверка браузера требует запущенного API, панели и материалов кейса. По умолчанию используется порт 5173. Для предпросмотра production-сборки на 4173 добавьте `--url http://127.0.0.1:4173`.
+
+Для прогона на PostgreSQL задайте `TEST_DATABASE_URL` с отдельной тестовой базой. Тесты пересоздают таблицы этой базы. Общая схема и команды приведены в [финальном аудите](docs/10-final-audit.md). Защита расписана в [сценарии на 3–5 минут](docs/11-demo-scenario.md).

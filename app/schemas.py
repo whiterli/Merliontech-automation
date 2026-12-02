@@ -69,6 +69,11 @@ class HistoryPointOut(BaseModel):
     recorded_at: datetime
 
 
+class MarketFeedOut(BaseModel):
+    offers: list[OfferOut]
+    history: list[HistoryPointOut]
+
+
 class OfferIn(BaseModel):
     """Контракт парсера. category — необязательное расширение."""
 
@@ -145,9 +150,13 @@ class ProductMatchOut(BaseModel):
     product_id: int
     competitor_product_id: int
     store_name: str
+    product_name: str
+    competitor_name: str
+    competitor_article: str
     match_score: float
     match_method: str
     match_status: str
+    reasons: list[str] = Field(default_factory=list)
     created_at: datetime
     verified_at: datetime | None = None
 
@@ -270,6 +279,12 @@ class CurrentRunOut(BaseModel):
     sources: list[str] | None = None
 
 
+class CatalogSourceOut(BaseModel):
+    key: str
+    name: str
+    is_demo: bool = False
+
+
 class SchedulerJobOut(BaseModel):
     id: str
     next_run_at: datetime | None = None
@@ -282,6 +297,7 @@ class CollectionStatusOut(BaseModel):
     parsers_interval_minutes: int
     jobs: list[SchedulerJobOut] = Field(default_factory=list)
     last_run: CollectionLogOut | None = None
+    catalog_sources: list[CatalogSourceOut] = Field(default_factory=list)
 
 
 class TrendPointOut(BaseModel):

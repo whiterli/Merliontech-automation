@@ -82,3 +82,22 @@ def test_identity_conflicts(left, right, decision):
     result = score_products(left, right)
     assert result.decision == decision
     assert result.reasons
+def test_batch_matching_cannot_merge_incompatible_variants_through_a_shared_model(client):
+    from sqlalchemy import select
+
+    from app.database import SessionLocal
+    from app.models import Product
+    from app.services.offers import match_all
+
+    with SessionLocal() as db, db.begin():
+        db.add_all([
+            Product(name="Acme X Black", brand="Acme", model="X", origin="citilink"),
+            Product(name="Acme X", brand="Acme", model="X", origin="discovered"),
+            Product(name="Acme X White", brand="Acme", model="X", origin="discovered"),
+        ])
+        db.flush()
+        first = match_all(db)
+        second = match_all(db)
+        active = db.scalars(select(Product).where(Product.merged_into_id.is_(None))).all()
+        assert len(first["merged"]) == 1
+        assert len(active) == 2 and second["merged"] == []

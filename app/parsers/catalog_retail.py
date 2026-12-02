@@ -11,8 +11,8 @@ from protego import Protego
 from app.config import get_settings
 from app.parsers.base import Listing, SourceError
 from app.parsers.htmlutil import page_is_challenge, visible_text
+from app.parsers.http import USER_AGENT
 
-AGENT = "MerlionHackathonPriceMonitor/1.0"
 DOM = Path(__file__).with_name("retail_dom.js")
 MVIDEO = "https://www.mvideo.ru"
 COMPDAY = "https://www.compday.ru"
@@ -22,14 +22,17 @@ def permitted(fetcher, url):
     parts = urlsplit(url)
     origin = f"{parts.scheme}://{parts.netloc}"
     if origin not in fetcher.robots:
-        body = fetcher.get_text(origin + "/robots.txt", follow_redirects=False)
+        try:
+            body = fetcher.get_text(origin + "/robots.txt", follow_redirects=False)
+        except SourceError as exc:
+            raise SourceError(f"{origin}: правила robots.txt недоступны ({exc})") from exc
         if not re.search(r"^\s*user-agent\s*:", body, re.I | re.M):
             raise SourceError(f"{origin}: правила robots.txt недоступны")
         fetcher.robots[origin] = Protego.parse(body)
     rules = fetcher.robots[origin]
-    if not rules.can_fetch(url, AGENT):
+    if not rules.can_fetch(url, USER_AGENT):
         raise SourceError(f"{url}: путь исключён в robots.txt", abort_source=False)
-    delay = rules.crawl_delay(AGENT)
+    delay = rules.crawl_delay(USER_AGENT)
     if delay:
         fetcher.delay_seconds = max(fetcher.delay_seconds, delay.total_seconds())
 
@@ -52,7 +55,8 @@ class CompdayCards:
         title = re.search(r"<h1\b[^>]*>(.*?)</h1>", page, re.S | re.I)
         price = re.search(r'<b\b[^>]*class="card price"[^>]*>(.*?)</b>', page, re.S)
         if title is None or price is None:
-            raise SourceError(f"{sku}: в карточке не найден заголовок или основная цена", abort_source=False)
+            raise SourceError(f"{sku}: в карточке не найден заголовок или основная цена",
+                              abort_source=False, outcome="parse_error")
         cash = re.search(r'<b\b[^>]*class="actual cash price"[^>]*>(.*?)</b>', page, re.S)
         available = bool(re.search(rf'class="add2cart"[^>]*data-id="{sku}"', page))
         return [Listing(
@@ -92,7 +96,7 @@ class MvideoCards:
         try:
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(executable_path=get_settings().collection_chromium, **options)
-                page = browser.new_page(locale="ru-RU", user_agent=AGENT)
+                page = browser.new_page(locale="ru-RU", user_agent=USER_AGENT)
                 page.route("**/*", lambda route: route.abort() if (
                     route.request.resource_type in {"image", "media", "font"} or
                     (route.request.is_navigation_request() and route.request.url != url)
@@ -101,7 +105,8 @@ class MvideoCards:
                 if response is None or response.status >= 400:
                     status = response.status if response else None
                     raise SourceError(f"{sku}: HTTP {status or 'нет ответа'}",
-                                      abort_source=status in {401, 403, 429, 503})
+                                      abort_source=status in {401, 403, 429, 503},
+                                      outcome="not_found" if status in {404, 410} else "site_error")
                 page.wait_for_function("""() => {
                   const visible = (selector) => [...document.querySelectorAll(selector)].find(el => el.getClientRects().length);
                   const offer = visible('.purchase-actions') || visible('.offer');
@@ -115,10 +120,12 @@ class MvideoCards:
         finally:
             self.last_request = time.monotonic()
         if row["url"] != url or row["specs"].get("Артикул", sku) != sku:
-            raise SourceError(f"{sku}: артикул открытой карточки не совпадает")
+            raise SourceError(f"{sku}: артикул открытой карточки не совпадает",
+                              abort_source=False, outcome="parse_error")
         availability = {"orderable": True, "out_of_stock": False}.get(row["availability"])
         return [Listing(
             product_name=row["name"], article=sku, current_price=row["current"],
-            old_price=row["old"], availability=availability, store=self.store_name, product_url=url,
+            old_price=row["old"], discount=row["displayed_discount"],
+            availability=availability, store=self.store_name, product_url=url,
             promotion=row["promo"], specifications=row["specs"], description=row["description"],
         )]

@@ -5,12 +5,11 @@ import re
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 
 import httpx
 
+from app.parsers.http import retry_after_seconds
 from app.services.normalization import (
     DataValidationError,
     clean_text,
@@ -96,7 +95,7 @@ class ProductParser:
                 retryable = status in {408, 429} or server_unavailable
                 abort_source = status in {401, 403, 429} or server_unavailable
                 if retryable:
-                    retry_after = _retry_after_seconds(response.headers.get("Retry-After"))
+                    retry_after = retry_after_seconds(response.headers.get("Retry-After"))
 
             if not retryable or attempt == self.max_attempts or retry_after > self.max_delay:
                 if retry_after > self.max_delay:
@@ -108,21 +107,6 @@ class ProductParser:
             self.sleep(max(backoff, retry_after))
             backoff = min(backoff * 2, self.max_delay)
         raise AssertionError("число HTTP-попыток должно быть положительным")
-
-
-def _retry_after_seconds(value: str | None) -> float:
-    if not value:
-        return 0.0
-    value = value.strip()
-    if value.isascii() and value.isdigit():
-        return float(value)
-    try:
-        at = parsedate_to_datetime(value)
-    except (TypeError, ValueError, OverflowError):
-        return 0.0
-    if at.tzinfo is None:
-        at = at.replace(tzinfo=timezone.utc)
-    return max(0.0, (at - datetime.now(timezone.utc)).total_seconds())
 
 
 _VOID_TAGS = {
@@ -261,7 +245,7 @@ def _parse_product(response: httpx.Response, source: str, target: ProductTarget)
     product = products[0]
     name = _text_value(product.get("name"))
     article = target.article or _text_value(product.get("sku")) or _text_value(product.get("mpn"))
-    payload = {"store": source}
+    payload = {"store": source, "product_url": str(response.url)}
     if name:
         payload["product_name"] = name
     if article:
@@ -270,6 +254,20 @@ def _parse_product(response: httpx.Response, source: str, target: ProductTarget)
         value = _text_value(product.get(key))
         if value:
             payload[key] = value
+    properties = product.get("additionalProperty", [])
+    if isinstance(properties, dict):
+        properties = [properties]
+    if isinstance(properties, list):
+        specs = {}
+        for item in properties:
+            if not isinstance(item, dict):
+                continue
+            key, value = _text_value(item.get("name")), item.get("value")
+            if key and isinstance(value, (str, int, float, bool)):
+                unit = _text_value(item.get("unitText"))
+                specs[key] = f"{value} {unit}" if unit else value
+        if specs:
+            payload["specifications"] = specs
 
     offers = product.get("offers")
     if isinstance(offers, list) and len(offers) == 1:
@@ -306,6 +304,23 @@ def _parse_product(response: httpx.Response, source: str, target: ProductTarget)
         payload["current_price"] = _collection_price(price)
     except DataValidationError:
         return ProductCollection("parse_error", "invalid_price", "некорректная цена в карточке")
+    specifications = offer.get("priceSpecification", [])
+    if isinstance(specifications, dict):
+        specifications = [specifications]
+    if isinstance(specifications, list):
+        for item in specifications:
+            if not isinstance(item, dict) or _schema_term(str(item.get("priceType"))) != "strikethroughprice":
+                continue
+            item_currency = _text_value(item.get("priceCurrency")) or "RUB"
+            if item_currency.upper() != "RUB" or is_blank(item.get("price")):
+                continue
+            try:
+                old_price = _collection_price(item["price"])
+            except DataValidationError:
+                continue
+            if old_price > payload["current_price"]:
+                payload["old_price"] = old_price
+                break
 
     if availability is True:
         payload["availability"] = True

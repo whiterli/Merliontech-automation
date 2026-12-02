@@ -23,7 +23,7 @@ export function Panel({ title, description, children, action }: { title: string;
 }
 
 export function Select({ label, value, change, children }: { label: string; value: string; change: (value: string) => void; children: ReactNode }) {
-  return <label className="field"><span>{label}</span><select value={value} onChange={event => change(event.target.value)}>{children}</select></label>;
+  return <label className="field"><span>{label}</span><select aria-label={label} value={value} onChange={event => change(event.target.value)}>{children}</select></label>;
 }
 
 export function ProductSelect({ products, value, change }: { products: Product[]; value?: number; change: (id: number) => void }) {
@@ -92,7 +92,7 @@ function lastChanges(offers: Offer[], history: HistoryPoint[]) {
     const points = (lookup.get(offer.id) ?? []).sort((a, b) => timestamp(a.recorded_at) - timestamp(b.recorded_at) || a.id - b.id);
     return points.slice(1).flatMap((current, index) => {
       const previous = points[index];
-      if (previous.price <= 0 || previous.price === current.price) return [];
+      if (previous.is_demo !== current.is_demo || previous.price <= 0 || previous.price === current.price) return [];
       return [{ offer, current, previous, percent: (current.price - previous.price) / previous.price * 100 }];
     });
   }).sort((a, b) => timestamp(b.current.recorded_at) - timestamp(a.current.recorded_at)).slice(0, 10);
@@ -106,7 +106,7 @@ export function Changes({ data }: { data: CatalogData }) {
       <div className="table-wrap"><table><thead><tr><th>Товар</th><th>Магазин</th><th>Предыдущая цена</th><th>Новая цена</th><th>Изменение</th><th>Время</th></tr></thead>
         <tbody>{rows.map(({ offer, current, previous, percent: delta }) => <tr key={current.id}>
           <td><a className="product-link" href={`#/products/${offer.product_id}`}>{titles.get(offer.product_id)}</a></td>
-          <td>{offer.store.name}</td><td>{money(previous.price)}</td><td>{money(current.price)}</td>
+          <td>{offer.store.name}{current.is_demo && <span className="pill muted demo-pill">Демо</span>}</td><td>{money(previous.price)}</td><td>{money(current.price)}</td>
           <td><span className={`pill ${delta < 0 ? 'green' : 'red'}`}>{delta < 0 ? <ArrowDown size={13} /> : <ArrowUp size={13} />}{percent(Math.abs(delta))}</span></td>
           <td className="nowrap">{formatDate(current.recorded_at)}</td>
         </tr>)}</tbody>

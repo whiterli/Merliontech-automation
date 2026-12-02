@@ -1,5 +1,5 @@
 import { api, demoMode } from './api';
-import type { CatalogData, Dashboard, Offer } from './types';
+import type { CatalogData, Offer } from './types';
 
 async function demo(): Promise<CatalogData> {
   const data = (await import('./demo-data.json')).default;
@@ -15,24 +15,16 @@ async function demo(): Promise<CatalogData> {
 
 export async function loadCatalog(signal: AbortSignal): Promise<CatalogData> {
   if (demoMode) return demo();
-  const [catalog, stores, overview] = await Promise.all([
+  const [catalog, stores, overview, market] = await Promise.all([
     api.products(signal),
     api.stores(signal),
     api.overview(signal),
+    api.marketFeed(signal),
   ]);
-  const items: Dashboard[] = [];
-  // Ограничиваем число запросов даже при росте каталога: пачки по 6.
-  // KPI и график главной больше не зависят от этого обхода — они приходят
-  // из /api/overview. Здесь остаются только предложения для таблиц и карточек.
-  for (let offset = 0; offset < catalog.items.length; offset += 6) {
-    const group = catalog.items.slice(offset, offset + 6);
-    items.push(...await Promise.all(group.map(product => api.dashboard(product.id, signal))));
-  }
   return {
     products: catalog.items,
     stores,
-    offers: items.flatMap(item => item.offers),
-    history: items.flatMap(item => item.history),
+    ...market,
     demonstrative: catalog.demonstrative,
     overview,
   };
@@ -69,3 +61,8 @@ export const formatDate = (value: string) => dateTime.format(timestamp(value));
 export const formatTick = (value: number) => shortDateTime.format(value);
 export const sortedUnique = (values: Array<string | null>) => [...new Set(values.filter((value): value is string => !!value))].sort((a, b) => a.localeCompare(b, 'ru'));
 export const cheapest = (offers: Offer[]) => offers.length ? Math.min(...offers.map(offer => offer.current_price)) : null;
+
+export function comparisonOffers(offers: Offer[]) {
+  const live = offers.filter(offer => !offer.is_demo);
+  return (live.length ? live : offers).filter(offer => offer.availability !== false);
+}

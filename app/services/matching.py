@@ -10,6 +10,7 @@ from app.services.normalization import (
     MODEL_DISTINGUISHERS,
     _STORAGE_RE,
     normalize_article,
+    normalize_brand,
     normalize_text,
     name_tokens,
 )
@@ -31,6 +32,7 @@ class MatchResult:
     decision: str
     reasons: list[str] = field(default_factory=list)
     blocked: bool = False
+    method: str | None = None
 
 
 def _model_tokens(model: str | None, brand: str | None) -> list[str]:
@@ -49,8 +51,8 @@ def _is_soft_variant(token: str) -> bool:
 
 def model_relation(left: ProductIdentity, right: ProductIdentity) -> str:
     """same | variant | conflict | unknown."""
-    brands_present = bool(normalize_text(left.brand)) and bool(normalize_text(right.brand))
-    if brands_present and normalize_text(left.brand) != normalize_text(right.brand):
+    left_brand, right_brand = normalize_brand(left.brand), normalize_brand(right.brand)
+    if left_brand and right_brand and left_brand != right_brand:
         return "unknown"
     left_tokens = _model_tokens(left.model, left.brand)
     right_tokens = _model_tokens(right.model, right.brand)
@@ -99,8 +101,9 @@ def score_products(left: ProductIdentity, right: ProductIdentity) -> MatchResult
     reasons: list[str] = []
     left_article = normalize_article(left.article)
     right_article = normalize_article(right.article)
-    brands_present = bool(normalize_text(left.brand)) and bool(normalize_text(right.brand))
-    same_brand = brands_present and normalize_text(left.brand) == normalize_text(right.brand)
+    left_brand, right_brand = normalize_brand(left.brand), normalize_brand(right.brand)
+    brands_present = bool(left_brand and right_brand)
+    same_brand = brands_present and left_brand == right_brand
     relation = model_relation(left, right)
 
     same_article = bool(left_article and left_article == right_article)

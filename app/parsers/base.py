@@ -6,9 +6,10 @@ from dataclasses import dataclass, field
 class SourceError(Exception):
     """Ошибка получения данных из источника."""
 
-    def __init__(self, message: str, *, abort_source: bool = True):
+    def __init__(self, message: str, *, abort_source: bool = True, outcome: str = "site_error"):
         super().__init__(message)
         self.abort_source = abort_source
+        self.outcome = outcome
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,8 @@ class Listing:
     description: str | None = None
     is_demo: bool = False
     promotion_description: str | None = None
+    brand: str | None = None
+    model: str | None = None
 
 
 @dataclass(frozen=True)

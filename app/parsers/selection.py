@@ -3,7 +3,7 @@
 import re
 
 from app.parsers.base import CatalogQuery, Listing
-from app.services.normalization import COLOR_TOKENS, MODEL_DISTINGUISHERS, normalize_text
+from app.services.normalization import COLOR_TOKENS, MODEL_DISTINGUISHERS, DataValidationError, normalize_text, parse_price
 
 _REJECTED_CONDITIONS = ("восстановлен", "уценен", "витрин")
 _STORAGE_SPACE = re.compile(r"(\d+)\s+(gb|tb)\b")
@@ -118,9 +118,11 @@ def listing_rank(query: CatalogQuery, listing: Listing) -> tuple:
     name_tokens = set(fold_text(listing.product_name).split())
     color_penalty = 0 if not colors or colors & name_tokens else 1
     stock_penalty = 0 if listing.availability is True else 1
-    digits = re.sub(r"[^\d]", "", listing.current_price or "")
-    price = int(digits) if digits else 10**12
-    return color_penalty, stock_penalty, price
+    try:
+        price = parse_price(listing.current_price)
+    except DataValidationError:
+        price = None
+    return color_penalty, price is None, stock_penalty, price or 0
 
 
 def choose_listing(query: CatalogQuery, listings: list[Listing]) -> Listing | None:

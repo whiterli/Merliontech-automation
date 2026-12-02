@@ -197,7 +197,8 @@ def test_out_of_stock_updates_availability_and_preserves_known_prices(client):
     assert run.outcome_counts["unavailable"] == 1
     with SessionLocal() as db:
         assert db.scalar(select(CompetitorOffer.availability_status)) == "out_of_stock"
-    assert _offers_and_history()["Ozon"] == (990, 1200, Decimal("17.50"), "Распродажа", [990])
+        assert db.scalars(select(PriceHistory.availability_status).order_by(PriceHistory.id)).all()[-1] == "out_of_stock"
+    assert _offers_and_history()["Ozon"] == (990, 1200, Decimal("17.50"), "Распродажа", [990, 990])
 
 
 def test_collection_preserves_optional_offer_fields_when_only_current_price_is_received(client):
@@ -209,6 +210,21 @@ def test_collection_preserves_optional_offer_fields_when_only_current_price_is_r
 
     assert run.status == "success"
     assert _offers_and_history()["Ozon"] == (960, 1200, 20, "Распродажа", [990, 960])
+
+
+def test_schema_offer_reads_reference_price_and_variant_properties():
+    markup = """<script type="application/ld+json">{
+      "@type": "Product", "name": "Тестовая модель", "sku": "A1", "brand": {"name": "Acme"},
+      "model": "Orion", "additionalProperty": {"name": "Память", "value": 256, "unitText": "ГБ"},
+      "offers": {"@type": "Offer", "price": 800, "priceCurrency": "RUB", "availability": "InStock",
+        "priceSpecification": {"priceType": "https://schema.org/StrikethroughPrice", "price": 1000}}
+    }</script>"""
+    with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, text=markup))) as http_client:
+        result = ProductParser(http_client).collect("Test", ProductTarget("https://example.test/a1"))
+    assert result.status == "success"
+    assert result.payload == {"store": "Test", "product_url": "https://example.test/a1", "product_name": "Тестовая модель",
+                              "article": "A1", "brand": "Acme", "model": "Orion", "specifications": {"Память": "256 ГБ"},
+                              "current_price": 800, "old_price": 1000, "availability": True}
 
 
 def test_save_failure_rolls_back_offer_and_next_source_is_collected(client):

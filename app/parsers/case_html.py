@@ -49,26 +49,34 @@ def read_storefront(path: Path):
         raise ValueError(f'{path.name}: массив товаров пуст или имеет неверный тип')
     offers = []
     for item in products:
-        if key == 'mouse_store' and item['category'] != 'mouse':
+        if not isinstance(item, dict) or (key == 'mouse_store' and item.get('category') != 'mouse'):
             continue
-        specs = dict(item.get('specs', {}))
+        name = item.get('fullName') or item.get('name')
+        if not name or item.get('id') is None:
+            continue
+        specs = item.get('specs')
+        specs = dict(specs) if isinstance(specs, dict) else {}
         specs.update({k: item[k] for k in SPEC_KEYS[key].split() if k in item})
         promotion = item.get('promotion') or item.get('promo')
         if key == 'phone':
-            promotion = {'title': item['promoName'], 'terms': item['promoPerk']}
+            promotion = {'title': item.get('promoName'), 'terms': item.get('promoPerk')}
         if key == 'klava_shop':
-            promotion = {'title': item['promoBadge'], 'terms': item['offerText']}
+            promotion = {'title': item.get('promoBadge'), 'terms': item.get('offerText')}
         if key == 'byte_harbor':
-            promotion = {'title': item['dealName'], 'terms': item['dealItems']}
+            promotion = {'title': item.get('dealName'), 'terms': item.get('dealItems')}
+        if isinstance(promotion, str):
+            promotion = {'title': promotion}
+        available = next((item[k] for k in ('inStock', 'available', 'availability') if isinstance(item.get(k), bool)), None)
         offers.append(dict(
             source=shop, source_kind='case_storefront', source_ref=path.name,
-            sku=str(item['id']), name=item.get('fullName') or item['name'],
+            sku=str(item['id']), name=name, model=item.get('model'),
             category=category, brand=item.get('brand') or item.get('manufacturer'),
             description=next((item[k] for k in ('description','shortDesc','summary','detailedDesc') if item.get(k)), None),
             current=item.get('price', item.get('promoPrice')),
             old=item.get('oldPrice', item.get('regularPrice')),
             displayed_discount=item.get('discountPercent', item.get('discount')),
-            availability='unknown', promo=promotion, specs=specs, seller=None, region=None,
+            availability=available, promo=promotion if isinstance(promotion, dict) else None,
+            specs=specs, seller=None, region=None,
         ))
     return offers
 
@@ -77,7 +85,7 @@ def _promotion_terms(promo):
     if not promo:
         return None
     terms = promo.get("terms") or promo.get("description") or promo.get("items")
-    return " · ".join(terms) if isinstance(terms, list) else terms
+    return " · ".join(str(term) for term in terms) if isinstance(terms, list) else terms
 
 
 class CaseStorefront:
@@ -99,9 +107,11 @@ class CaseStorefront:
             self._listings = [
                 Listing(
                     product_name=row["name"], article=row["sku"],
-                    current_price=str(row["current"]),
+                    current_price=str(row["current"]) if row["current"] is not None else None,
                     old_price=str(row["old"]) if row["old"] is not None else None,
+                    discount=str(row["displayed_discount"]) if row["displayed_discount"] is not None else None,
                     product_url="", store=self.store_name, is_demo=True,
+                    availability=row["availability"], brand=row["brand"], model=row["model"],
                     description=row["description"], specifications={
                         **row["specs"], "витрина кейса": row["source_ref"],
                     },

@@ -9,19 +9,23 @@
 import logging
 import threading
 from collections.abc import Callable
-from datetime import datetime
+from contextlib import contextmanager
+from pathlib import Path
 
+from filelock import FileLock, Timeout
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
 from app.models import utcnow
-from app.services.collection import collect_prices
+from app.services.collection import collect_configured_sources, collect_prices
 from app.services.offers import match_all
 
 logger = logging.getLogger(__name__)
 
 _lock = threading.Lock()
 _current: dict | None = None
+_ADVISORY_LOCK_KEY = 731580841791511
 
 
 class CollectionInProgressError(RuntimeError):
@@ -31,6 +35,50 @@ class CollectionInProgressError(RuntimeError):
 def current_run() -> dict | None:
     """Снимок текущего запуска или None, если сбор не выполняется."""
     return dict(_current) if _current is not None else None
+
+
+@contextmanager
+def _database_lock(session_factory: Callable[[], Session]):
+    with session_factory() as db:
+        engine = db.get_bind()
+    if engine.dialect.name == "postgresql":
+        # Transaction-scoped lock on an independent connection covers per-source commits.
+        with engine.begin() as connection:
+            acquired = connection.scalar(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": _ADVISORY_LOCK_KEY})
+            if not acquired:
+                raise CollectionInProgressError("сбор уже выполняется")
+            yield
+    elif engine.dialect.name == "sqlite" and engine.url.database not in {None, "", ":memory:"}:
+        database_path = Path(str(engine.url.database)).resolve()
+        lock_path = database_path.with_suffix(database_path.suffix + ".collection.lock")
+        try:
+            with FileLock(lock_path, timeout=0).acquire():
+                yield
+        except Timeout as exc:
+            raise CollectionInProgressError("сбор уже выполняется") from exc
+    else:
+        yield
+
+
+@contextmanager
+def collection_guard(*, trigger: str, sources: list[str] | None = None,
+                     session_factory: Callable[[], Session] = SessionLocal):
+    global _current
+    if not _lock.acquire(blocking=False):
+        raise CollectionInProgressError("сбор уже выполняется")
+    try:
+        with _database_lock(session_factory):
+            started = utcnow()
+            _current = {"started_at": started, "trigger": trigger, "sources": sources}
+            yield started
+    finally:
+        _current = None
+        _lock.release()
+
+
+def run_configured_collection(*, trigger: str) -> list:
+    with collection_guard(trigger=trigger):
+        return collect_configured_sources()
 
 
 def run_full_cycle(
@@ -47,18 +95,10 @@ def run_full_cycle(
     остальные (изоляция в collect_prices). После сбора — сопоставление.
     Дашборд обновляется автоматически, т.к. читает актуальную БД.
     """
-    global _current
-    if not _lock.acquire(blocking=False):
-        raise CollectionInProgressError("сбор уже выполняется")
-    started = utcnow()
-    _current = {"started_at": started, "trigger": trigger, "sources": sources}
-    logger.info("запуск полного цикла сбора: инициатор=%s, источники=%s", trigger, sources or "все")
-    try:
-        db = session_factory()
-        try:
+    with collection_guard(trigger=trigger, sources=sources, session_factory=session_factory) as started:
+        logger.info("запуск полного цикла сбора: инициатор=%s, источники=%s", trigger, sources or "все")
+        with session_factory() as db:
             report = collect_prices(db, sources=sources)
-        finally:
-            db.close()
         for source in report["sources"]:
             logger.info(
                 "сбор: источник=%s статус=%s найдено=%s/%s ошибок=%s",
@@ -68,16 +108,12 @@ def run_full_cycle(
                 source["products_requested"],
                 len(source["errors"]),
             )
-        db = session_factory()
         try:
-            matching = match_all(db)
-            db.commit()
+            with session_factory() as db, db.begin():
+                matching = match_all(db)
         except Exception:
-            db.rollback()
             logger.exception("сопоставление после сбора завершилось ошибкой")
             matching = None
-        finally:
-            db.close()
         if matching is not None:
             logger.info(
                 "сопоставление после сбора: проверено %s, слито %s, на проверке %s",
@@ -92,7 +128,3 @@ def run_full_cycle(
             "collection": report,
             "matching": matching,
         }
-    finally:
-        _current = None
-        _lock.release()
-        logger.info("полный цикл сбора завершён: инициатор=%s", trigger)

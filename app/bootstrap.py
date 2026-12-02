@@ -5,7 +5,7 @@ import logging
 from app.config import get_settings
 from app.database import SessionLocal, ensure_schema
 from app.logging_config import setup_logging
-from app.services.case_catalog import seed_case_catalog
+from app.services.case_catalog import InvalidCaseCatalog, seed_case_catalog
 from app.services.crud import seed_reference
 from app.services.seed import seed_citilink, seed_competitors
 
@@ -25,7 +25,7 @@ def init_database() -> None:
             else:
                 try:
                     seed_case_catalog(db)
-                except FileNotFoundError as exc:
+                except (FileNotFoundError, InvalidCaseCatalog) as exc:
                     # Каталог кейса не хранится в git. API должен стартовать и показать причину.
                     logger.warning("каталог кейса не загружен: %s", exc)
         db.commit()

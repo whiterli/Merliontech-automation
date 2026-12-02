@@ -1,5 +1,7 @@
 """Операции справочников, настроек и пользователей."""
 
+import secrets
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -17,11 +19,9 @@ CATEGORY_DESCRIPTIONS = {
 }
 
 DEMO_PRICE_NOTICE = (
-    "Цены, старые цены и акции в строках с is_demo = true выдуманы для проверки системы. "
-    "Это не рыночные данные Ситилинка и конкурентов."
+    "Строки с is_demo = true содержат учебные цены и акции для демонстрации системы."
 )
 DEMO_USER_EMAIL = "analyst@example.com"
-DEMO_USER_PASSWORD = "change-me"
 
 
 def ensure_category(db: Session, name: str | None) -> Category | None:
@@ -71,7 +71,7 @@ def seed_reference(db: Session) -> None:
         db.add(
             User(
                 email=DEMO_USER_EMAIL,
-                password_hash=hash_password(DEMO_USER_PASSWORD),
+                password_hash=hash_password(secrets.token_urlsafe(32)),
                 role="analyst",
                 is_active=True,
             )

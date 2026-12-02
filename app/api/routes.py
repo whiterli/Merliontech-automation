@@ -19,10 +19,12 @@ from app.models import (
     Store,
     availability_from_status,
 )
+from app.parsers.registry import working_parsers
 from app.schemas import (
     AnalyticsOut,
     AvailabilitySummaryOut,
     CatalogOverviewOut,
+    CatalogSourceOut,
     CollectionHistoryOut,
     CollectionLogOut,
     CollectionRunOut,
@@ -33,6 +35,7 @@ from app.schemas import (
     DashboardOut,
     DiscountRowOut,
     HistoryPointOut,
+    MarketFeedOut,
     MatchingOut,
     OfferIn,
     OfferOut,
@@ -45,7 +48,8 @@ from app.schemas import (
     ReviewOut,
     StoreOut,
 )
-from app.services.collection_run import CollectionInProgressError, current_run, run_full_cycle
+from app.services.collection_run import CollectionInProgressError, collection_guard, current_run, run_full_cycle
+from app.services.case_catalog import InvalidCaseCatalog
 from app.services.analytics import (
     availability_summary,
     largest_discounts,
@@ -54,7 +58,7 @@ from app.services.analytics import (
 )
 from app.services.crud import prices_are_demonstrative
 from app.services.normalization import DataValidationError, normalize_store_key, normalize_text
-from app.services.overview import catalog_overview
+from app.services.overview import catalog_overview, market_feed
 from app.services.offers import (
     confirm_match,
     match_all,
@@ -230,6 +234,12 @@ def list_stores(db: Session = Depends(get_db)) -> list[StoreOut]:
     return [StoreOut.model_validate(item) for item in stores]
 
 
+@router.get("/market-feed", response_model=MarketFeedOut, tags=["analytics"])
+def get_market_feed(db: Session = Depends(get_db)) -> MarketFeedOut:
+    offers, history = market_feed(db)
+    return MarketFeedOut(offers=[_offer_out(row) for row in offers], history=[_history_out(row) for row in history])
+
+
 @router.post("/offers", response_model=OfferWriteOut, tags=["offers"])
 def create_offer(payload: OfferIn, db: Session = Depends(get_db)) -> OfferWriteOut:
     try:
@@ -263,8 +273,11 @@ def create_offer(payload: OfferIn, db: Session = Depends(get_db)) -> OfferWriteO
 @router.post("/matching", response_model=MatchingOut, tags=["matching"])
 def run_matching(db: Session = Depends(get_db)) -> MatchingOut:
     try:
-        result = match_all(db)
-        db.commit()
+        with collection_guard(trigger="manual_matching"):
+            result = match_all(db)
+            db.commit()
+    except CollectionInProgressError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except SQLAlchemyError as exc:
         db.rollback()
         logger.exception("сопоставление завершилось ошибкой")
@@ -340,9 +353,13 @@ def _match_out(row: ProductMatch) -> ProductMatchOut:
         product_id=row.product_id,
         competitor_product_id=row.competitor_product_id,
         store_name=row.competitor_product.store.name,
+        product_name=row.product.name,
+        competitor_name=row.competitor_product.name,
+        competitor_article=row.competitor_product.article,
         match_score=float(row.match_score),
         match_method=row.match_method,
         match_status=row.match_status,
+        reasons=row.reasons,
         created_at=row.created_at,
         verified_at=row.verified_at,
     )
@@ -380,6 +397,7 @@ def list_product_matches(
     db: Session = Depends(get_db),
 ) -> list[ProductMatchOut]:
     stmt = select(ProductMatch).options(
+        selectinload(ProductMatch.product),
         selectinload(ProductMatch.competitor_product).selectinload(CompetitorProduct.store)
     )
     if product_id is not None:
@@ -393,9 +411,11 @@ def list_product_matches(
 @router.post("/product-matches/{match_id}/confirm", response_model=ProductMatchOut, tags=["matching"])
 def confirm_product_match(match_id: int, db: Session = Depends(get_db)) -> ProductMatchOut:
     try:
-        row = confirm_match(db, match_id)
-        db.commit()
-        db.refresh(row)
+        with collection_guard(trigger="manual_matching"):
+            confirm_match(db, match_id)
+            db.commit()
+    except CollectionInProgressError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except LookupError as exc:
         db.rollback()
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -414,8 +434,11 @@ def confirm_product_match(match_id: int, db: Session = Depends(get_db)) -> Produ
 @router.post("/product-matches/{match_id}/reject", response_model=ProductMatchOut, tags=["matching"])
 def reject_product_match(match_id: int, db: Session = Depends(get_db)) -> ProductMatchOut:
     try:
-        row = reject_match(db, match_id)
-        db.commit()
+        with collection_guard(trigger="manual_matching"):
+            reject_match(db, match_id)
+            db.commit()
+    except CollectionInProgressError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except LookupError as exc:
         db.rollback()
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -445,6 +468,9 @@ def run_collection(
         result = run_full_cycle(sources=selected, trigger="manual")
     except CollectionInProgressError as exc:
         raise HTTPException(status_code=409, detail="сбор уже выполняется") from exc
+    except (FileNotFoundError, InvalidCaseCatalog) as exc:
+        logger.warning("сбор не запущен: %s", exc)
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except SQLAlchemyError as exc:
         logger.exception("сбор цен не записан")
         raise HTTPException(status_code=500, detail="не удалось сохранить результат сбора") from exc
@@ -468,6 +494,10 @@ def collection_status(db: Session = Depends(get_db)) -> CollectionStatusOut:
         parsers_interval_minutes=settings.collection_parsers_interval_minutes,
         jobs=[SchedulerJobOut.model_validate(item) for item in scheduler_jobs()],
         last_run=CollectionLogOut.model_validate(last) if last is not None else None,
+        catalog_sources=[
+            CatalogSourceOut(key=parser.key, name=parser.store_name, is_demo=getattr(parser, "is_demo", False))
+            for parser in working_parsers(None)
+        ],
     )
 
 
